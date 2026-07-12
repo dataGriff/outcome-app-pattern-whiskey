@@ -8,20 +8,23 @@ export interface Env {
   ACCESS_AUD?: string;
 }
 
-/** The CloudEvent shape published by the domain's outbox relay. `data.title`
- * is transport-only user content — the consumer strips it (and never lands
- * emails) before the long-retention analytical layer. */
-export interface TodoEvent {
+/** The CloudEvent shape published by the domain's outbox relay. `data.name`
+ * (the whiskey) and `data.notes` (the review) are transport-only user content
+ * — the consumer strips both (and never lands emails) before the
+ * long-retention analytical layer. */
+export interface WhiskeyEvent {
   id: string;
   source: string;
   specversion: "1.0";
   type: string;
   time: string;
   data: {
-    todo_id: string;
+    whiskey_id: string;
+    name: string;
+    review_id: string | null;
     user_id: string;
-    title: string;
-    completed: boolean;
+    rating: number | null;
+    notes: string | null;
     timestamp: string;
     channel: string;
     is_test: boolean;

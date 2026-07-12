@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Todo Data Products</title>
+    <title>Whiskey Data Products</title>
     <style>
       body{font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial;margin:2rem;max-width:52rem}
       h1{margin-bottom:.25rem}
@@ -22,46 +22,49 @@
     </style>
   </head>
   <body>
-    <h1>Todo Data Products</h1>
+    <h1>Whiskey Data Products</h1>
     <p class="muted">Analytical reads come from the data products in object storage — never from
-      the domain's operational store. Both products are PII-free: no titles, no emails,
-      user ids are opaque. <button id="refresh" class="refresh">🔄 Refresh</button>
+      the domain's operational store. Both products are PII-free: no whiskey names, no tasting
+      notes, no emails, user ids are opaque. <button id="refresh" class="refresh">🔄 Refresh</button>
       <span id="refreshed" class="muted"></span></p>
 
     <div class="tabs">
       <button id="tab-operational" class="active">Operational Awareness</button>
-      <button id="tab-performance">Performance</button>
+      <button id="tab-performance">Performance & Ratings</button>
     </div>
 
     <section id="pane-operational">
-      <p class="muted">React to what's happening now — every todo mutation, in granular detail
-        (the <code>todo-operational</code> product, raw JSONL).</p>
+      <p class="muted">React to what's happening now — every catalogue and review mutation, in
+        granular detail (the <code>whiskey-operational</code> product, raw JSONL).</p>
       <div id="op-content"></div>
       <canvas id="op-chart"></canvas>
     </section>
 
     <section id="pane-performance" hidden>
-      <p class="muted">Created vs completed per day — the burn-up view
-        (the <code>todo-performance</code> product, curated Parquet).
+      <p class="muted">Catalogue growth vs review volume per day, and how ratings trend
+        (the <code>whiskey-performance</code> product, curated Parquet).
         <button id="recompute" class="refresh">⚙️ Recompute performance</button>
         <span id="recomputed" class="muted"></span></p>
       <div id="perf-content"></div>
       <canvas id="perf-chart"></canvas>
+      <canvas id="rating-chart"></canvas>
       <canvas id="channel-chart"></canvas>
     </section>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
     <script>
       const TYPE_MAP = {
-        'todo.created': '#1f6feb',
-        'todo.updated': '#ffb224',
-        'todo.completed': '#30a46c',
-        'todo.deleted': '#e5484d',
+        'whiskey.created': '#1f6feb',
+        'whiskey.updated': '#8e4ec6',
+        'whiskey.deleted': '#e5484d',
+        'review.created': '#30a46c',
+        'review.updated': '#ffb224',
+        'review.deleted': '#f76b15',
       };
       const TYPES = Object.keys(TYPE_MAP);
       const CHANNEL_COLOURS = ['#1f6feb', '#30a46c', '#ffb224', '#8e4ec6'];
-      const short = (t) => t.replace('todo.', '');
-      let opChart = null, perfChart = null, channelChart = null;
+      const short = (t) => t.replace('.', ' ');
+      let opChart = null, perfChart = null, ratingChart = null, channelChart = null;
 
       function tab(active) {
         for (const name of ['operational', 'performance']) {
@@ -73,20 +76,20 @@
       document.getElementById('tab-performance').onclick = () => tab('performance');
 
       async function loadOperational() {
-        const rows = await (await fetch('/products/todo-operational')).json();
+        const rows = await (await fetch('/products/whiskey-operational')).json();
         const content = document.getElementById('op-content');
         if (!rows.length) {
-          content.innerHTML = '<p class="warn">No events yet. Add a todo to see activity.</p>';
+          content.innerHTML = '<p class="warn">No events yet. Add a whiskey or a review to see activity.</p>';
           if (opChart) { opChart.destroy(); opChart = null; }
           return;
         }
         const latest = rows.slice(0, 10).map(r =>
-          `<tr><td>${short(r.event_type)}</td><td>${r.channel}${r.is_test ? ' <em>(test)</em>' : ''}</td><td>${r.todo_id.slice(0, 8)}…</td><td>${r.timestamp}</td></tr>`).join('');
+          `<tr><td>${short(r.event_type)}</td><td>${r.channel}${r.is_test ? ' <em>(test)</em>' : ''}</td><td>${r.whiskey_id.slice(0, 8)}…</td><td>${r.rating ?? ''}</td><td>${r.timestamp}</td></tr>`).join('');
         const testCount = rows.filter(r => r.is_test).length;
         content.innerHTML =
           `<div class="metrics"><div class="metric"><div class="value">${rows.length - testCount}</div>Recent events (real)</div>` +
           `<div class="metric"><div class="value">${testCount}</div>Test events</div></div>` +
-          `<strong>Latest activity</strong><table><tr><th>event</th><th>channel</th><th>todo</th><th>timestamp</th></tr>${latest}</table>`;
+          `<strong>Latest activity</strong><table><tr><th>event</th><th>channel</th><th>whiskey</th><th>rating</th><th>timestamp</th></tr>${latest}</table>`;
         const counts = {};
         for (const r of rows) counts[r.event_type] = (counts[r.event_type] || 0) + 1;
         const labels = Object.keys(counts);
@@ -100,12 +103,12 @@
       }
 
       async function loadPerformance() {
-        const all = await (await fetch('/products/todo-performance')).json();
+        const all = await (await fetch('/products/whiskey-performance')).json();
         const content = document.getElementById('perf-content');
         if (!all.length) {
-          content.innerHTML = '<p class="warn">No aggregate yet. The summariser writes todo-performance on its next run.</p>';
-          if (perfChart) { perfChart.destroy(); perfChart = null; }
-          if (channelChart) { channelChart.destroy(); channelChart = null; }
+          content.innerHTML = '<p class="warn">No aggregate yet. The summariser writes whiskey-performance on its next run.</p>';
+          for (const c of [perfChart, ratingChart, channelChart]) if (c) c.destroy();
+          perfChart = ratingChart = channelChart = null;
           return;
         }
         // Real usage drives the charts; test volume is shown, not mixed in.
@@ -117,7 +120,7 @@
           const value = today.filter(r => r.event_type === type).reduce((s, r) => s + r.count, 0);
           return `<div class="metric"><div class="value">${value}</div>${short(type)}</div>`;
         }).join('') + `<div class="metric"><div class="value">${testTotal}</div>test (all days)</div>`;
-        content.innerHTML = `<strong>Current status — ${latestDate} (real traffic)</strong><div class="metrics">${metrics}</div><strong>Created vs completed per day</strong>`;
+        content.innerHTML = `<strong>Current status — ${latestDate} (real traffic)</strong><div class="metrics">${metrics}</div><strong>Catalogue vs review activity per day</strong>`;
         const dates = [...new Set(rows.map(r => r.date))].sort();
         const datasets = TYPES.map(type => ({
           label: short(type),
@@ -128,8 +131,20 @@
         perfChart = new Chart(document.getElementById('perf-chart'), {
           type: 'bar', data: { labels: dates, datasets },
         });
-        // Where todos are generated: created events per channel per day.
-        const created = rows.filter(r => r.event_type === 'todo.created');
+        // Rating sentiment: count-weighted mean of the review rows' avg_rating per day.
+        const ratingByDay = dates.map(d => {
+          const reviews = rows.filter(r => r.date === d && r.avg_rating !== null);
+          const count = reviews.reduce((s, r) => s + r.count, 0);
+          return count ? reviews.reduce((s, r) => s + r.avg_rating * r.count, 0) / count : null;
+        });
+        if (ratingChart) ratingChart.destroy();
+        ratingChart = new Chart(document.getElementById('rating-chart'), {
+          type: 'line',
+          data: { labels: dates, datasets: [{ label: 'mean rating', data: ratingByDay, borderColor: '#30a46c', spanGaps: true }] },
+          options: { scales: { y: { min: 1, max: 5 } }, plugins: { title: { display: true, text: 'Mean review rating per day' } } },
+        });
+        // Where reviews come from: review.created events per channel per day.
+        const created = rows.filter(r => r.event_type === 'review.created');
         const channels = [...new Set(created.map(r => r.channel))].sort();
         const channelDatasets = channels.map((channel, i) => ({
           label: channel,
@@ -140,7 +155,7 @@
         channelChart = new Chart(document.getElementById('channel-chart'), {
           type: 'bar',
           data: { labels: dates, datasets: channelDatasets },
-          options: { scales: { x: { stacked: true }, y: { stacked: true } }, plugins: { title: { display: true, text: 'Todos created, by channel' } } },
+          options: { scales: { x: { stacked: true }, y: { stacked: true } }, plugins: { title: { display: true, text: 'Reviews written, by channel' } } },
         });
       }
 

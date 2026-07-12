@@ -33,7 +33,7 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-app.get("/products/todo-operational", async (c) => {
+app.get("/products/whiskey-operational", async (c) => {
   // Bounded to the recent partitions — the operational awareness view, not the
   // whole system-of-record archive.
   const rows = await readRecentOperational(c.env);
@@ -41,7 +41,7 @@ app.get("/products/todo-operational", async (c) => {
   return c.json(rows);
 });
 
-app.get("/products/todo-performance", async (c) => {
+app.get("/products/whiskey-performance", async (c) => {
   // The curated product is partitioned per day; concatenate the per-day Parquets.
   const rows: PerformanceRow[] = [];
   for (const key of await listPerformanceKeys(c.env)) {
@@ -53,11 +53,13 @@ app.get("/products/todo-performance", async (c) => {
       slice: async (start: number, end?: number) => buffer.slice(start, end),
     };
     for (const r of (await parquetReadObjects({ file })) as PerformanceRow[]) {
-      rows.push({ ...r, count: Number(r.count) });
+      rows.push({
+        ...r,
+        count: Number(r.count),
+        avg_rating: r.avg_rating === null || r.avg_rating === undefined ? null : Number(r.avg_rating),
+      });
     }
   }
-  // Null-safe on channel: Parquet written before the channel/is_test schema
-  // evolution can carry nulls — a read surface must not 500 on old data.
   rows.sort(
     (a, b) =>
       a.date.localeCompare(b.date) ||

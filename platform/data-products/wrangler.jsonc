@@ -2,13 +2,13 @@
   // The platform zone's data-products worker: the streaming role (queue
   // consumer → raw JSONL product), the summariser (cron → curated Parquet
   // product), the products read surface, and the visualisation page.
-  "name": "todo-data-products",
+  "name": "whiskey-data-products",
   "main": "src/index.ts",
   "compatibility_date": "2026-06-01",
   "dev": { "port": 8788 },
   "observability": { "enabled": true },
   // Custom domain on the domainapps.org zone — the hostname the Access app fronts.
-  "routes": [{ "pattern": "todo-data.domainapps.org", "custom_domain": true }],
+  "routes": [{ "pattern": "whiskey-data.domainapps.org", "custom_domain": true }],
   // Keep the *.workers.dev URL live alongside the custom domain (declaring
   // routes otherwise disables it) — the CI verify job smokes workers.dev.
   "workers_dev": true,
@@ -24,14 +24,14 @@
     "ACCESS_AUD": ""
   },
   "r2_buckets": [
-    { "binding": "OBJECT_STORAGE", "bucket_name": "todo-data" }
+    { "binding": "OBJECT_STORAGE", "bucket_name": "whiskey-data" }
   ],
   "queues": {
     "consumers": [
-      { "queue": "todo-events", "max_batch_size": 25, "max_batch_timeout": 5 }
+      { "queue": "whiskey-events", "max_batch_size": 25, "max_batch_timeout": 5 }
     ]
   },
-  // Matches the cadence declared in todo-performance.contract.yaml
+  // Matches the cadence declared in whiskey-performance.contract.yaml
   // (servicelevels.frequency.cron). 1 of the free plan's 5 account crons.
   "triggers": { "crons": ["0 * * * *"] }
 }
