@@ -1,0 +1,19 @@
+{
+  "name": "todo-behaviour-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@todo/access-jwt": "*",
+    "hono": "^4.12.28",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@cfworker/json-schema": "^4.1.1",
+    "@cloudflare/vitest-pool-workers": "^0.18.2",
+    "@cloudflare/workers-types": "^5.20260708.1",
+    "vitest": "^4.1.0"
+  }
+}

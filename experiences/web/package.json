@@ -1,0 +1,12 @@
+{
+  "name": "@outcome-app/web",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@todo/access-jwt": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260708.1",
+    "wrangler": "^4.108.0"
+  }
+}
