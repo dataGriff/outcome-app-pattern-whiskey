@@ -8,7 +8,7 @@ const ACCESS_HEADER = "cf-access-jwt-assertion";
 /** Forward the caller's Access JWT to the domain over the service binding, so
  * the domain knows who is calling. Service-binding traffic bypasses the edge,
  * so the domain can only learn identity from this forwarded header — on every
- * call, including the SSE stream (the per-user feed is useless without it).
+ * call, including the SSE stream and the admin-gated catalogue writes.
  * Content-Type rides along for the JSON write bodies. The proxy owns the
  * X-Channel declaration (a browser can't spoof it past here); an inbound
  * X-Test flag passes through so web traffic can be marked as test too. */
@@ -24,8 +24,8 @@ function forwardedHeaders(request: Request): HeadersInit {
 }
 
 /** Verify a Turnstile token against Cloudflare's siteverify endpoint. Only
- * called when TURNSTILE_SECRET is configured; keeps casual bots off the public
- * web UI before a request ever reaches the todo API. */
+ * called when TURNSTILE_SECRET is configured; keeps casual bots from posting
+ * reviews through the public web UI before a request ever reaches the API. */
 async function turnstilePassed(token: string | null, ip: string | null, secret: string): Promise<boolean> {
   if (!token) return false;
   const form = new FormData();
@@ -37,7 +37,7 @@ async function turnstilePassed(token: string | null, ip: string | null, secret: 
   return outcome.success === true;
 }
 
-/** Same-origin proxy to the todo API. Everything else is served from static
+/** Same-origin proxy to the whiskey API. Everything else is served from static
  * assets (run_worker_first routes only /api/* here). The browser calls
  * same-origin; this worker forwards method, path, query and body to the domain
  * API over the service binding — the web equivalent of the source repo's Flask
@@ -60,8 +60,13 @@ export default {
       return Response.json({ detail: "unauthorized" }, { status: 401 });
     }
 
-    if (url.pathname === "/api/todos" && request.method === "POST" && env.TURNSTILE_SECRET) {
-      // Human-challenge the create when Turnstile is provisioned; inert otherwise.
+    if (
+      /^\/api\/whiskeys\/[^/]+\/review$/.test(url.pathname) &&
+      request.method === "PUT" &&
+      env.TURNSTILE_SECRET
+    ) {
+      // Human-challenge the review write when Turnstile is provisioned; inert
+      // otherwise. Catalogue writes are already admin-gated at the domain.
       const token = request.headers.get("cf-turnstile-response");
       const ip = request.headers.get("cf-connecting-ip");
       if (!(await turnstilePassed(token, ip, env.TURNSTILE_SECRET))) {
