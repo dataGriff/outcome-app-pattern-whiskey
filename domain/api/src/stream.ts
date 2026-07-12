@@ -1,5 +1,8 @@
-/** SSE bridge: one Durable Object per user fans that user's todo events out
- * to their SSE clients (the relay addresses objects by idFromName(user_id)).
+/** SSE bridge: one global Durable Object fans the domain's events out to
+ * every connected SSE client (the relay addresses it by idFromName("all")).
+ * The catalogue and its reviews are shared reads, so a firehose is the
+ * correct shape here — where the source pattern's per-user domain needed one
+ * object per user for isolation, this domain needs exactly one for fan-out.
  *
  * The queue is not browser-native, so this bridge is what lets web, mobile and
  * agent experiences all consume the same live event feed over plain HTTP.

@@ -1,9 +1,10 @@
-/** Integration: mutation → todo row + outbox row → relay publishes → row marked.
+/** Integration: mutation → domain row + outbox row → relay publishes → row marked.
  *
  * Proves the transactional-outbox path against real (local) D1 and the relay
- * Durable Object, across a multi-type outbox (create + complete + delete in
- * one drain). The test drives the relay explicitly (the deployed smoke covers
- * the waitUntil poke wiring); the alarm test covers the backstop and pruning.
+ * Durable Object, across a multi-type outbox (catalogue create + review
+ * create + review delete + catalogue delete in one drain). The test drives
+ * the relay explicitly (the deployed smoke covers the waitUntil poke wiring);
+ * the alarm test covers the backstop and pruning.
  */
 import { env, runDurableObjectAlarm, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -17,34 +18,37 @@ function relayStub() {
   return env.OUTBOX_RELAY.get(env.OUTBOX_RELAY.idFromName("relay"));
 }
 
-async function create(title: string): Promise<{ id: string }> {
-  const resp = await SELF.fetch("http://api/todos", {
+async function createWhiskey(name: string): Promise<{ id: string }> {
+  const resp = await SELF.fetch("http://api/whiskeys", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ name, distillery: "test stills", type: "single malt" }),
   });
   expect(resp.status).toBe(201);
   return (await resp.json()) as { id: string };
 }
 
 describe("transactional outbox", () => {
-  it("mutations write todo and outbox rows atomically, and the relay drains all types", async () => {
-    const todo = await create("outbox roundtrip");
-    await SELF.fetch(`http://api/todos/${todo.id}`, {
-      method: "PATCH",
+  it("mutations write domain and outbox rows atomically, and the relay drains all types", async () => {
+    const whiskey = await createWhiskey("outbox roundtrip");
+    await SELF.fetch(`http://api/whiskeys/${whiskey.id}/review`, {
+      method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ completed: true }),
+      body: JSON.stringify({ rating: 4, notes: "smoky" }),
     });
-    await SELF.fetch(`http://api/todos/${todo.id}`, { method: "DELETE" });
+    await SELF.fetch(`http://api/whiskeys/${whiskey.id}/review`, { method: "DELETE" });
+    await SELF.fetch(`http://api/whiskeys/${whiskey.id}`, { method: "DELETE" });
 
-    expect(await count("SELECT count(*) AS n FROM todos")).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM whiskeys")).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM reviews")).toBe(0);
     const { results } = await env.OPERATIONAL_STORE
       .prepare("SELECT subject FROM outbox ORDER BY rowid")
       .all<{ subject: string }>();
     expect(results.map((r) => r.subject)).toEqual([
-      "todo.created",
-      "todo.completed",
-      "todo.deleted",
+      "whiskey.created",
+      "review.created",
+      "review.deleted",
+      "whiskey.deleted",
     ]);
 
     await relayStub().poke();
@@ -56,7 +60,7 @@ describe("transactional outbox", () => {
       "SELECT count(*) AS n FROM outbox WHERE published_at IS NOT NULL",
     );
     expect(unpublished).toBe(0);
-    expect(published).toBe(3);
+    expect(published).toBe(4);
   });
 
   it("the alarm backstop prunes published rows past retention", async () => {
@@ -65,7 +69,7 @@ describe("transactional outbox", () => {
       .prepare(
         "INSERT INTO outbox (id, subject, payload, created_at, published_at) VALUES (?, ?, ?, ?, ?)",
       )
-      .bind(crypto.randomUUID(), "todo.created", "{}", old, old)
+      .bind(crypto.randomUUID(), "whiskey.created", "{}", old, old)
       .run();
 
     const stub = relayStub();

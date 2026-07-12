@@ -12,6 +12,10 @@ export interface Env {
   OUTBOX_RELAY: DurableObjectNamespace<OutboxRelayDO>;
   STREAM: DurableObjectNamespace<StreamDO>;
   OUTBOX_RETENTION_SECONDS?: string;
+  // Comma-separated allowlist of admin identity emails — the callers allowed
+  // to write the shared catalogue. Locally it defaults to the dev identity's
+  // email so catalogue writes work with Access unprovisioned. See src/auth.ts.
+  ADMIN_EMAILS?: string;
   // "on" enforces rate limiting; anything else (dev/test) skips it.
   RATE_LIMIT?: string;
   // Present only when RATE_LIMIT is enforced (declared in wrangler.jsonc).

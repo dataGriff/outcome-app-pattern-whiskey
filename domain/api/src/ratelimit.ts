@@ -24,7 +24,7 @@ export async function rateLimit(
     // global budget alone.
     const key = c.req.header("cf-connecting-ip") ?? c.get("identity")?.sub;
     const results = await Promise.all([
-      RL_GLOBAL.limit({ key: "todos" }),
+      RL_GLOBAL.limit({ key: "whiskeys" }),
       ...(key ? [RL_PER_IP.limit({ key })] : []),
     ]);
     if (results.some((r) => !r.success)) {
