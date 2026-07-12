@@ -54,6 +54,15 @@ app.use("*", cors({ exposeHeaders: ["Retry-After"] }));
  * strings; region/description may be empty; abv/age_years are numeric. */
 const WHISKEY_FIELDS = ["name", "distillery", "region", "type", "abv", "age_years", "description"];
 
+/** Code-point length, matching JSON Schema's minLength/maxLength semantics —
+ * String.prototype.length counts UTF-16 units and over-counts astral chars,
+ * which Schemathesis's unicode fuzzing catches. */
+function cpLength(s: string): number {
+  let n = 0;
+  for (const _ of s) n += 1;
+  return n;
+}
+
 function invalidStringField(
   rec: Record<string, unknown>,
   field: string,
@@ -62,7 +71,7 @@ function invalidStringField(
 ): string | null {
   const v = rec[field];
   if (v === undefined) return null;
-  if (typeof v !== "string" || v.length < min || v.length > max) {
+  if (typeof v !== "string" || cpLength(v) < min || cpLength(v) > max) {
     return `${field} must be a string of ${min}..${max} characters`;
   }
   return null;
@@ -117,7 +126,7 @@ function invalidReviewBody(body: unknown): string | null {
     return "rating must be an integer between 1 and 5";
   }
   if (rec.notes !== undefined) {
-    if (typeof rec.notes !== "string" || rec.notes.length > 2000) {
+    if (typeof rec.notes !== "string" || cpLength(rec.notes) > 2000) {
       return "notes must be a string of at most 2000 characters";
     }
   }

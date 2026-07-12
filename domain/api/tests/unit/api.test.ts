@@ -143,7 +143,7 @@ describe("GET /whiskeys", () => {
     expect(byDistillery.map((w) => w.name).sort()).toEqual(["Ardbeg Ten", "Something Peaty"]);
   });
 
-  it("treats LIKE wildcards in q literally", async () => {
+  it("treats wildcard characters in q literally", async () => {
     await create({ name: "100% Rye" });
     await create({ name: "100 proof" });
     const hits = (await (await SELF.fetch("http://api/whiskeys?q=100%25")).json()) as Whiskey[];

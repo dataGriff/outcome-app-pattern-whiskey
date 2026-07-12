@@ -165,12 +165,6 @@ export async function createWhiskey(
   };
 }
 
-/** Escape LIKE wildcards in user input so a search for "100%_proof" matches
- * literally (queries below declare ESCAPE '\'). */
-function likePattern(q: string): string {
-  return `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-}
-
 export async function listWhiskeys(
   env: Env,
   opts: { q?: string; region?: string; type?: string; limit: number },
@@ -178,9 +172,12 @@ export async function listWhiskeys(
   const where: string[] = [];
   const binds: (string | number)[] = [];
   if (opts.q !== undefined) {
-    where.push("(w.name LIKE ? ESCAPE '\\' OR w.distillery LIKE ? ESCAPE '\\')");
-    const pattern = likePattern(opts.q);
-    binds.push(pattern, pattern);
+    // instr, not LIKE: a literal substring match needs no wildcard escaping
+    // and no pattern compilation (SQLite rejects complex multi-byte LIKE
+    // patterns as "too complex" — Schemathesis's unicode fuzzing finds that).
+    // lower() folds ASCII only, the same case-insensitivity LIKE gives.
+    where.push("(instr(lower(w.name), lower(?)) > 0 OR instr(lower(w.distillery), lower(?)) > 0)");
+    binds.push(opts.q, opts.q);
   }
   if (opts.region !== undefined) {
     where.push("w.region = ?");

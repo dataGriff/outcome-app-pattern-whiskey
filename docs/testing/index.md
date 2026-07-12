@@ -41,10 +41,16 @@ overriding the allowlist per request (below).
   feed is one firehose (the relay broadcasts to the one `StreamDO("all")`), the mirror image of
   the todo port's per-user routing test.
 - **Schemathesis** — conformance of the running Worker against the committed OpenAPI, via
-  `wrangler dev`, fuzzing the whiskey and review bodies and the `/whiskeys/{id}` path parameter.
-  (`schemathesis.toml` disables one false-positive check on `GET /whiskeys`: negative-mode
-  scalar query params serialise identically to valid ones, so "negative data rejection" can't
-  be meaningfully probed there — the real negative cases are asserted in the unit suite.)
+  `wrangler dev`, fuzzing the whiskey and review bodies and the `/whiskeys/{id}` path parameter
+  (its unicode fuzzing is what forced the code-point length validation and the `instr`-based
+  search). Two scoped exclusions, both documented in place: `schemathesis.toml` disables the
+  "negative data rejection" check on `GET /whiskeys` (negative-mode scalar query params
+  serialise identically to valid ones, so it can't be meaningfully probed there — the real
+  negative cases are asserted in the unit suite), and the run is limited to the coverage +
+  fuzzing phases — the *stateful* phase's linked-scenario write storms trip internal errors in
+  miniflare's local D1 simulator (flaky 500s that aren't app logic) and its inferred
+  delete→list link false-positives "use after free" on `DELETE /whiskeys/{id}/review` vs
+  `GET /whiskeys/{id}/reviews`. Linked flows run against real D1 in the CI verify smoke.
 
 The structural data-product test is the hermetic stand-in for `datacontract test`: local R2 has
 no S3 endpoint, so the real contract test runs post-deploy (below).
