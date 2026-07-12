@@ -6,7 +6,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@todo/access-jwt": "*",
+    "@whiskey/access-jwt": "*",
     "hono": "^4.12.28",
     "hyparquet": "^1.26.2",
     "hyparquet-writer": "^0.16.1"

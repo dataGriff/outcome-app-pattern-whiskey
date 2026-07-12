@@ -1,4 +1,4 @@
-import type { AccessIdentity } from "@todo/access-jwt";
+import type { AccessIdentity } from "@whiskey/access-jwt";
 import type { Context, Next } from "hono";
 import type { Env } from "./env";
 

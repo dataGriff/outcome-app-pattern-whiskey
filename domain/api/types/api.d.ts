@@ -4,20 +4,27 @@
  */
 
 export interface paths {
-    "/todos": {
+    "/whiskeys": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The calling user's todos (most recent first) */
-        get: operations["listTodos"];
+        /**
+         * Browse and search the whiskey inventory
+         * @description The discovery surface: every whiskey in the shared catalogue, most
+         *     recently added first, each with its review count and average rating.
+         *     `q` substring-matches name and distillery; `region` and `type` filter
+         *     exactly.
+         */
+        get: operations["listWhiskeys"];
         put?: never;
         /**
-         * Create a todo
-         * @description Create a todo for the calling user, persist it, and enqueue a
-         *     todo.created event.
+         * Add a whiskey to the inventory (admin only)
+         * @description Create a whiskey in the shared catalogue, persist it, and enqueue a
+         *     whiskey.created event. Admin only: the caller's Access identity email
+         *     must be on the ADMIN_EMAILS allowlist.
          *
          *     When Cloudflare Access is provisioned, every call requires a valid
          *     Access identity JWT (`Cf-Access-Jwt-Assertion`, or a bearer token for
@@ -25,14 +32,14 @@ export interface paths {
          *     token over their service binding. The `accessJwt` / `bearerAuth`
          *     schemes below document the credential; the 401 documents the failure.
          */
-        post: operations["createTodo"];
+        post: operations["createWhiskey"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/todos/{id}": {
+    "/whiskeys/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -41,21 +48,117 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** A single todo by id */
-        get: operations["getTodo"];
+        /** A single whiskey by id, with its review count and average rating */
+        get: operations["getWhiskey"];
         put?: never;
         post?: never;
-        /** Delete a todo */
-        delete: operations["deleteTodo"];
+        /**
+         * Remove a whiskey from the inventory (admin only)
+         * @description Deletes the whiskey and every review of it in one atomic batch, and
+         *     emits whiskey.deleted (a snapshot of the pre-delete state).
+         */
+        delete: operations["deleteWhiskey"];
         options?: never;
         head?: never;
         /**
-         * Rename and/or set completion on a todo
-         * @description Partial update. Completing emits todo.completed; renaming or
-         *     un-completing emits todo.updated. `completed_at` is set when a todo
-         *     transitions to completed and cleared when it is un-completed.
+         * Edit a whiskey's catalogue entry (admin only)
+         * @description Partial update of the catalogue fields. Emits whiskey.updated. Admin
+         *     only — the catalogue is shared state, curated by the allowlist.
          */
-        patch: operations["updateTodo"];
+        patch: operations["updateWhiskey"];
+        trace?: never;
+    };
+    "/whiskeys/{id}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Every review of a whiskey (newest first)
+         * @description Reviews are shared reads — every authenticated caller sees all of
+         *     them; that is what makes the inventory a discovery surface.
+         */
+        get: operations["listWhiskeyReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/whiskeys/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Create or replace the calling user's review of a whiskey
+         * @description Upsert: each user holds at most one review per whiskey, so writing
+         *     again replaces it (and the average stays honest). A create emits
+         *     review.created and returns 201; a replace emits review.updated and
+         *     returns 200.
+         */
+        put: operations["putMyReview"];
+        post?: never;
+        /**
+         * Delete the calling user's review of a whiskey
+         * @description Removes only the caller's own review (emits review.deleted). Other
+         *     users' reviews are not addressable for writing — ownership is the
+         *     (whiskey, caller) pair, so no review id ever needs to cross users.
+         */
+        delete: operations["deleteMyReview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The calling user's reviews (their tasting log), newest first */
+        get: operations["listMyReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The calling identity and whether it is an admin
+         * @description Lets a channel adapt its UI (show the catalogue-editing controls only
+         *     to admins) without duplicating the allowlist. Authorisation is still
+         *     enforced server-side on every admin route — this is a hint, not a gate.
+         */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/events/stream": {
@@ -66,12 +169,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Server-Sent Events feed of the calling user's todo events
-         * @description Long-lived text/event-stream, scoped to the calling user — each frame
-         *     is `{type, data}` where `type` is one of the todo event types and
-         *     `data` is the todo snapshot. Consumed by the web proxy, the mobile
-         *     app's SSE reader, and the agent. Excluded from request-conformance
-         *     fuzzing because it never terminates.
+         * Server-Sent Events feed of whiskey and review events
+         * @description Long-lived text/event-stream of the domain's activity — each frame is
+         *     `{type, data}` where `type` is one of the whiskey/review event types
+         *     and `data` is the snapshot. The feed is global, not per-user: the
+         *     catalogue and its reviews are shared reads, so every authenticated
+         *     client sees the same live activity. Consumed by the web proxy, the
+         *     mobile app's SSE reader, and the agent. Excluded from
+         *     request-conformance fuzzing because it never terminates.
          */
         get: operations["eventsStream"];
         put?: never;
@@ -86,23 +191,69 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        Todo: {
+        Whiskey: {
             /** Format: uuid */
             id: string;
-            title: string;
-            completed: boolean;
+            name: string;
+            distillery: string;
+            region: string | null;
+            /** @description Style of whiskey (e.g. single malt, bourbon, rye). A bounded free string, not an enum — the catalogue shouldn't gatekeep taxonomy. */
+            type: string;
+            /** @description Alcohol by volume, percent. */
+            abv: number | null;
+            age_years: number | null;
+            description: string | null;
+            /** @description Mean of all users' ratings; null while unreviewed. */
+            avg_rating: number | null;
+            review_count: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
-            completed_at: string | null;
+            updated_at: string;
         };
-        NewTodo: {
-            title: string;
+        NewWhiskey: {
+            name: string;
+            distillery: string;
+            region?: string;
+            type: string;
+            abv?: number;
+            age_years?: number;
+            description?: string;
         };
-        /** @description At least one of title / completed must be present. */
-        TodoPatch: {
-            title?: string;
-            completed?: boolean;
+        /** @description At least one catalogue field must be present. */
+        WhiskeyPatch: {
+            name?: string;
+            distillery?: string;
+            region?: string;
+            type?: string;
+            abv?: number;
+            age_years?: number;
+            description?: string;
+        };
+        Review: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            whiskey_id: string;
+            /** @description The reviewer — the opaque Cloudflare Access `sub` claim. */
+            user_id: string;
+            rating: number;
+            notes: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ReviewPut: {
+            rating: number;
+            notes?: string;
+        };
+        Me: {
+            /** @description The Cloudflare Access `sub` claim — the id every review is keyed by. */
+            sub: string;
+            /** @description The Access identity email — what ADMIN_EMAILS is matched against. */
+            email: string;
+            is_admin: boolean;
         };
     };
     responses: never;
@@ -118,11 +269,15 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    listTodos: {
+    listWhiskeys: {
         parameters: {
             query?: {
-                /** @description Filter by completion state. */
-                completed?: boolean;
+                /** @description Substring match against name and distillery. */
+                q?: string;
+                /** @description Exact region filter. */
+                region?: string;
+                /** @description Exact type filter (e.g. single malt, bourbon, rye). */
+                type?: string;
                 limit?: number;
             };
             header?: never;
@@ -131,13 +286,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The user's todos, most recent first. */
+            /** @description Matching whiskeys, most recently added first. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Todo"][];
+                    "application/json": components["schemas"]["Whiskey"][];
                 };
             };
             /** @description Missing or invalid Access token (only when Access is provisioned). */
@@ -156,7 +311,7 @@ export interface operations {
             };
         };
     };
-    createTodo: {
+    createWhiskey: {
         parameters: {
             query?: never;
             header?: {
@@ -170,17 +325,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewTodo"];
+                "application/json": components["schemas"]["NewWhiskey"];
             };
         };
         responses: {
-            /** @description The created todo. */
+            /** @description The created whiskey. */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Todo"];
+                    "application/json": components["schemas"]["Whiskey"];
                 };
             };
             /** @description Missing or invalid Access token (only when Access is provisioned). */
@@ -190,7 +345,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid body — title missing, empty, or over 256 characters. */
+            /** @description The caller is authenticated but not an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid body — required field missing, unknown field, or a bound violated. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -206,7 +368,7 @@ export interface operations {
             };
         };
     };
-    getTodo: {
+    getWhiskey: {
         parameters: {
             query?: never;
             header?: never;
@@ -217,13 +379,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The todo. */
+            /** @description The whiskey. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Todo"];
+                    "application/json": components["schemas"]["Whiskey"];
                 };
             };
             /** @description Missing or invalid Access token (only when Access is provisioned). */
@@ -233,7 +395,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such todo for the calling user (missing ids and other users' ids are indistinguishable). */
+            /** @description No such whiskey. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -242,7 +404,7 @@ export interface operations {
             };
         };
     };
-    deleteTodo: {
+    deleteWhiskey: {
         parameters: {
             query?: never;
             header?: {
@@ -258,7 +420,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted (emits todo.deleted). */
+            /** @description Deleted, reviews cascaded (emits whiskey.deleted). */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -272,7 +434,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such todo for the calling user. */
+            /** @description The caller is authenticated but not an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such whiskey. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -288,7 +457,7 @@ export interface operations {
             };
         };
     };
-    updateTodo: {
+    updateWhiskey: {
         parameters: {
             query?: never;
             header?: {
@@ -304,17 +473,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TodoPatch"];
+                "application/json": components["schemas"]["WhiskeyPatch"];
             };
         };
         responses: {
-            /** @description The updated todo. */
+            /** @description The updated whiskey. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Todo"];
+                    "application/json": components["schemas"]["Whiskey"];
                 };
             };
             /** @description Missing or invalid Access token (only when Access is provisioned). */
@@ -324,14 +493,21 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such todo for the calling user. */
+            /** @description The caller is authenticated but not an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such whiskey. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Invalid body — empty patch, invalid title, or invalid completed. */
+            /** @description Invalid body — empty patch, unknown field, or a bound violated. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -340,6 +516,210 @@ export interface operations {
             };
             /** @description Rate limited — too many writes. Retry after the Retry-After interval. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listWhiskeyReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whiskey's reviews, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"][];
+                };
+            };
+            /** @description Missing or invalid Access token (only when Access is provisioned). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such whiskey. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putMyReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Which experience performed this mutation — recorded on the emitted event (and in the data products) for analytics. Recognised values: web, mobile, agent. Unrecognised or absent records as "api"; never rejected. Deliberately a free string, not an enum: this is a recorded dimension, not a validated input. */
+                "X-Channel"?: components["parameters"]["channelHeader"];
+                /** @description Set to "true" to mark this mutation as test traffic on the emitted event and in the data products (the CI smoke sets it). Anything else records as real. */
+                "X-Test"?: components["parameters"]["testHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewPut"];
+            };
+        };
+        responses: {
+            /** @description The replaced review. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description The created review. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            /** @description Missing or invalid Access token (only when Access is provisioned). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such whiskey. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid body — rating missing or out of 1..5, notes over 2000 characters, or an unknown field. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited — too many writes. Retry after the Retry-After interval. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteMyReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Which experience performed this mutation — recorded on the emitted event (and in the data products) for analytics. Recognised values: web, mobile, agent. Unrecognised or absent records as "api"; never rejected. Deliberately a free string, not an enum: this is a recorded dimension, not a validated input. */
+                "X-Channel"?: components["parameters"]["channelHeader"];
+                /** @description Set to "true" to mark this mutation as test traffic on the emitted event and in the data products (the CI smoke sets it). Anything else records as real. */
+                "X-Test"?: components["parameters"]["testHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted (emits review.deleted). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid Access token (only when Access is provisioned). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such whiskey, or the caller has no review of it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited — too many writes. Retry after the Retry-After interval. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listMyReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's reviews, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"][];
+                };
+            };
+            /** @description Missing or invalid Access token (only when Access is provisioned). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's identity. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Missing or invalid Access token (only when Access is provisioned). */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -356,7 +736,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description An SSE stream of the user's todo events. */
+            /** @description An SSE stream of whiskey and review events. */
             200: {
                 headers: {
                     [name: string]: unknown;

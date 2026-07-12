@@ -2,7 +2,7 @@
  * bindings: a tiny Hono app wired exactly like the routes, driven with stub
  * limiters and an explicit env. Keeps the abuse-guard logic tested without
  * throttling the SELF-based suites (which run with RATE_LIMIT off). */
-import type { AccessIdentity } from "@todo/access-jwt";
+import type { AccessIdentity } from "@whiskey/access-jwt";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { Env, RateLimiter } from "../../src/env";
