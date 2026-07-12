@@ -2,7 +2,7 @@
 
 How this repo is worked on locally. The build order and conventions follow the source repo's
 [development guide](https://github.com/dataGriff/outcome-app-pattern/blob/main/docs/development/index.md);
-this page covers what is specific to the Cloudflare port.
+this page covers what is specific to this Cloudflare replication.
 
 ## Run it locally
 
@@ -14,8 +14,10 @@ npm ci
 task up      # domain :8787  data-products :8788  web :8789  agent :8790
 ```
 
-Then open the web channel at http://localhost:8789, run the mobile app with `task run:mobile`,
-or point an MCP client at http://localhost:8790/mcp (see [experiences](../experiences/index.md)).
+Then open the web channel at http://localhost:8789, seed a whiskey + review with
+`task post:api` (the dev identity is an admin locally — `ADMIN_EMAILS` defaults to
+`dev@localhost`), run the mobile app with `task run:mobile`, or point an MCP client at
+http://localhost:8790/mcp (see [experiences](../experiences/index.md)).
 
 ## Multi-process dev
 

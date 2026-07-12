@@ -1,15 +1,17 @@
 /** Minimal SSE reader over fetch streaming. EventSource can't send an
- * Authorization header, and the per-user stream is authenticated — so the
- * bearer goes on a plain fetch and the text/event-stream body is parsed by
- * hand. Runs wherever fetch exposes a readable body (the web export; native
- * RN fetch doesn't stream, so there it reports unsupported and stays quiet). */
+ * Authorization header, and the stream is authenticated — so the bearer goes
+ * on a plain fetch and the text/event-stream body is parsed by hand. Runs
+ * wherever fetch exposes a readable body (the web export; native RN fetch
+ * doesn't stream, so there it reports unsupported and stays quiet). */
 export interface SseFrame {
   type: string;
   data: {
-    todo_id: string;
+    whiskey_id: string;
+    name: string;
+    review_id: string | null;
     user_id: string;
-    title: string;
-    completed: boolean;
+    rating: number | null;
+    notes: string | null;
     timestamp: string;
   };
 }

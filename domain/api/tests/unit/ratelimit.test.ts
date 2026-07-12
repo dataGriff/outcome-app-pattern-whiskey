@@ -2,7 +2,7 @@
  * bindings: a tiny Hono app wired exactly like the routes, driven with stub
  * limiters and an explicit env. Keeps the abuse-guard logic tested without
  * throttling the SELF-based suites (which run with RATE_LIMIT off). */
-import type { AccessIdentity } from "@todo/access-jwt";
+import type { AccessIdentity } from "@whiskey/access-jwt";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { Env, RateLimiter } from "../../src/env";
@@ -19,13 +19,13 @@ async function post(env: Partial<Env>, headers?: Record<string, string>): Promis
     c.set("identity", { sub: "dev", email: "dev@localhost" });
     await next();
   });
-  app.post("/todos", rateLimit, (c) => c.json({ ok: true }, 201));
-  return app.request("/todos", { method: "POST", headers }, env as Env);
+  app.post("/whiskeys", rateLimit, (c) => c.json({ ok: true }, 201));
+  return app.request("/whiskeys", { method: "POST", headers }, env as Env);
 }
 
 const directIp = { "cf-connecting-ip": "203.0.113.7" };
 
-describe("rate limiting todo writes", () => {
+describe("rate limiting whiskey writes", () => {
   it("allows a direct request when both limiters pass", async () => {
     const resp = await post({ RATE_LIMIT: "on", RL_PER_IP: pass, RL_GLOBAL: pass }, directIp);
     expect(resp.status).toBe(201);

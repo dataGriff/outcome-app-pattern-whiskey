@@ -72,41 +72,44 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       # Access is unprovisioned in the demo (ACCESS_AUD unset), so these calls
-      # act as the fixed dev fallback identity — exercising the same per-user
-      # paths production takes. Once Access is enforced this job needs an
-      # Access service token; see docs/productionising.
+      # act as the fixed dev fallback identity — which the default ADMIN_EMAILS
+      # marks as an admin, so the catalogue writes below succeed. Once Access is
+      # enforced this job needs an Access service token; see docs/productionising.
       - name: Smoke the deployed channels
         run: |
           set -euo pipefail
-          DOMAIN="https://todo-behaviour-service.${SUBDOMAIN}.workers.dev"
-          PRODUCTS="https://todo-data-products.${SUBDOMAIN}.workers.dev"
+          DOMAIN="https://whiskey-behaviour-service.${SUBDOMAIN}.workers.dev"
+          PRODUCTS="https://whiskey-data-products.${SUBDOMAIN}.workers.dev"
           JSON="content-type: application/json"
           TEST_HDR="x-test: true"
 
-          echo "::group::create three todos (201s, contract shape)"
+          echo "::group::create three whiskeys as the dev admin (201s, contract shape)"
           for n in 1 2 3; do
-            { curl -fsS -X POST "$DOMAIN/todos" -H "$JSON" -H "$TEST_HDR" -d "{\"title\":\"smoke $n\"}"; echo; } | tee -a /tmp/gen.txt
+            { curl -fsS -X POST "$DOMAIN/whiskeys" -H "$JSON" -H "$TEST_HDR" \
+                -d "{\"name\":\"smoke dram $n\",\"distillery\":\"smoke stills\",\"type\":\"single malt\"}"; echo; } | tee -a /tmp/gen.txt
           done
           python3 - <<'EOF'
           import json
           rows = [json.loads(l) for l in open('/tmp/gen.txt')]
           assert len(rows) == 3
           for r in rows:
-              assert r['completed'] is False and r['completed_at'] is None, r
+              assert r['review_count'] == 0 and r['avg_rating'] is None, r
           EOF
           echo "::endgroup::"
 
-          echo "::group::list reflects the created todos; PATCH completes one"
-          curl -fsS "$DOMAIN/todos" > /tmp/list.json
-          TODO_ID=$(python3 -c "import json;d=json.load(open('/tmp/list.json'));assert len(d)>=3;print(d[0]['id'])")
-          curl -fsS -X PATCH "$DOMAIN/todos/$TODO_ID" -H "$JSON" -H "$TEST_HDR" -d '{"completed":true}' \
-            | python3 -c "import sys,json;d=json.load(sys.stdin);assert d['completed'] and d['completed_at'],d;print('completed_at',d['completed_at'])"
+          echo "::group::review one whiskey (upsert: 1st PUT creates, 2nd updates) and the average moves"
+          curl -fsS "$DOMAIN/whiskeys?q=smoke%20dram" > /tmp/list.json
+          WHISKEY_ID=$(python3 -c "import json;d=json.load(open('/tmp/list.json'));assert len(d)>=3;print(d[0]['id'])")
+          curl -fsS -X PUT "$DOMAIN/whiskeys/$WHISKEY_ID/review" -H "$JSON" -H "$TEST_HDR" -d '{"rating":3,"notes":"first pass"}' >/dev/null
+          curl -fsS -X PUT "$DOMAIN/whiskeys/$WHISKEY_ID/review" -H "$JSON" -H "$TEST_HDR" -d '{"rating":5,"notes":"opens up with water"}' >/dev/null
+          curl -fsS "$DOMAIN/whiskeys/$WHISKEY_ID" \
+            | python3 -c "import sys,json;d=json.load(sys.stdin);assert d['review_count']==1 and d['avg_rating']==5,d;print('avg_rating',d['avg_rating'])"
           echo "::endgroup::"
 
           echo "::group::SSE bridge is live (bounded read within the relay alarm window)"
           # Dump the response headers to a file (not stdout) so the grep can find
           # them; the body streams until -m bounds it, which is expected. The
-          # stream is the dev user's — the same identity the writes above used.
+          # stream is the global feed — reviews and the catalogue are public.
           curl -fsS -N -m 8 "$DOMAIN/events/stream" -D /tmp/sse-headers.txt -o /dev/null || true
           grep -qi 'content-type: text/event-stream' /tmp/sse-headers.txt
           echo "::endgroup::"
@@ -121,8 +124,8 @@ jobs:
           curl -fsS -N -m 10 "$DOMAIN/events/stream" -o /tmp/sse-body.txt &
           sse_pid=$!
           sleep 2
-          curl -fsS -X POST "$DOMAIN/todos" -H "$JSON" -H "$TEST_HDR" -d '{"title":"race a"}' >/dev/null &
-          ( sleep 0.03; curl -fsS -X POST "$DOMAIN/todos" -H "$JSON" -H "$TEST_HDR" -d '{"title":"race b"}' >/dev/null ) &
+          curl -fsS -X POST "$DOMAIN/whiskeys" -H "$JSON" -H "$TEST_HDR" -d '{"name":"race a","distillery":"smoke stills","type":"blend"}' >/dev/null &
+          ( sleep 0.03; curl -fsS -X POST "$DOMAIN/whiskeys" -H "$JSON" -H "$TEST_HDR" -d '{"name":"race b","distillery":"smoke stills","type":"blend"}' >/dev/null ) &
           wait %2 %3
           sleep 4
           kill "$sse_pid" 2>/dev/null || true
@@ -132,38 +135,38 @@ jobs:
           echo "no duplicate frames"
           echo "::endgroup::"
 
-          echo "::group::operational product received the events over the queue — and is title-free"
+          echo "::group::operational product received the events over the queue — and carries no name/notes"
           for i in $(seq 1 30); do
-            curl -fsS "$PRODUCTS/products/todo-operational" > /tmp/operational.json
+            curl -fsS "$PRODUCTS/products/whiskey-operational" > /tmp/operational.json
             count=$(python3 -c "import json;print(len(json.load(open('/tmp/operational.json'))))")
             echo "t=${i}s operational rows=$count"
             [ "$count" -gt 0 ] && break
             sleep 2
           done
           [ "$count" -gt 0 ]
-          # The PII gate: the transported todo title must never land in the
-          # 10-year-retention analytical layer — asserted over EVERY row
-          # (bronze is immutable, so rows from older schema versions are always
-          # present). The exact-schema and origin asserts apply to this run's
-          # smoke rows only: this job declared x-test and calls the API
-          # directly, so its rows must read is_test=true, channel=api.
+          # The user-content gate: the transported whiskey name and review notes
+          # must never land in the 10-year-retention analytical layer — asserted
+          # over EVERY row (bronze is immutable, so rows from older schema
+          # versions are always present). The exact-schema and origin asserts
+          # apply to this run's smoke rows only: this job declared x-test and
+          # calls the API directly, so its rows must read is_test=true, channel=api.
           python3 - <<'EOF'
           import json
           rows = json.load(open('/tmp/operational.json'))
           for r in rows:
-              assert 'title' not in r, f'title leaked into the operational product: {r}'
+              assert 'name' not in r and 'notes' not in r, f'user content leaked into the operational product: {r}'
           smoke = [r for r in rows if r.get('is_test')]
           assert smoke, 'no smoke rows marked is_test — the X-Test header was lost'
           for r in smoke:
-              assert set(r) == {'event_type', 'todo_id', 'user_id', 'timestamp', 'channel', 'is_test'}, r
+              assert set(r) == {'event_type', 'whiskey_id', 'review_id', 'user_id', 'rating', 'timestamp', 'channel', 'is_test'}, r
               assert r['channel'] == 'api', r
-          print(f'{len(rows)} rows title-free; {len(smoke)} smoke rows marked test/api')
+          print(f'{len(rows)} rows content-free; {len(smoke)} smoke rows marked test/api')
           EOF
           echo "::endgroup::"
 
           echo "::group::summariser writes the performance product (Parquet)"
           curl -fsS -X POST "$PRODUCTS/run/summarise" | grep -qE '"rows":[1-9]'
-          curl -fsS "$PRODUCTS/products/todo-performance" | python3 -c "import sys,json;d=json.load(sys.stdin);assert d,'empty';print('performance rows',len(d))"
+          curl -fsS "$PRODUCTS/products/whiskey-performance" | python3 -c "import sys,json;d=json.load(sys.stdin);assert d,'empty';print('performance rows',len(d))"
           echo "::endgroup::"
       # The real contract test: datacontract-cli reads both products straight
       # from R2 over its S3 API (endpoint is in each contract) and checks schema

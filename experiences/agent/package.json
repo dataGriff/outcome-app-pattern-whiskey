@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@todo/access-jwt": "*",
+    "@whiskey/access-jwt": "*",
     "@cfworker/json-schema": "^4.1.1",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "agents": "^0.17.3",

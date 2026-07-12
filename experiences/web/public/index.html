@@ -3,89 +3,83 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Outcome App — Web experience</title>
+    <title>Whiskey Inventory — Web experience</title>
     <style>
-      body{font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial;margin:2rem;max-width:40rem}
-      button{font-size:1rem;padding:.5rem 1rem}
-      form{display:flex;gap:.5rem;margin:1rem 0}
-      input[type=text]{flex:1;font-size:1rem;padding:.5rem .75rem;border:1px solid #ccc;border-radius:.4rem}
+      body{font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial;margin:2rem;max-width:44rem}
+      button{font-size:1rem;padding:.5rem 1rem;cursor:pointer}
+      form{display:flex;gap:.5rem;margin:1rem 0;flex-wrap:wrap}
+      input[type=text],input[type=number],textarea,select{font-size:1rem;padding:.5rem .75rem;border:1px solid #ccc;border-radius:.4rem}
+      input.grow{flex:1}
+      textarea{width:100%;box-sizing:border-box}
       ul{list-style:none;padding:0}
-      li{display:flex;align-items:center;gap:.6rem;padding:.5rem .6rem;border-radius:.4rem;margin:.25rem 0;background:#f4f4f4}
-      li span.title{flex:1}
-      li.done span.title{text-decoration:line-through;color:#888}
-      li button{font-size:.85rem;padding:.2rem .5rem;background:none;border:none;color:#e5484d;cursor:pointer}
+      li.whiskey{display:flex;align-items:center;gap:.6rem;padding:.6rem .8rem;border-radius:.4rem;margin:.25rem 0;background:#f4f4f4;cursor:pointer}
+      li.whiskey .name{flex:1}
+      li.whiskey .name small{color:#888;display:block}
+      .stars{color:#b8860b;white-space:nowrap}
       .muted{color:#888}
       .notice{color:#b54708;background:#fff7e0;border-radius:.4rem;padding:.4rem .8rem;margin:.5rem 0;display:none}
+      .review{padding:.5rem .8rem;border-radius:.4rem;margin:.25rem 0;background:#f4f4f4}
+      .review .who{color:#888;font-size:.85rem}
+      #detail,#admin-form{border:1px solid #eee;border-radius:.5rem;padding:1rem;margin:1rem 0}
+      .danger{color:#e5484d;background:none;border:none;font-size:.85rem}
+      .row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+      h2 .back{font-size:.85rem;margin-left:.5rem}
     </style>
   </head>
   <body>
-    <h1>Web experience</h1>
-    <p>The <strong>web</strong> channel consumes the one todo API. Your todos are
-      yours alone — every call is scoped to your identity, and the live feed is a
-      per-user SSE stream of your own <code>todo.*</code> events. The mobile and
-      agent experiences use these same endpoints.</p>
-
-    <form id="add-form">
-      <input id="title" type="text" placeholder="What needs doing?" maxlength="256" autocomplete="off">
-      <button id="add" type="submit">Add</button>
-    </form>
-
-    <!-- Cloudflare Turnstile: keeps casual bots off this public UI. The sitekey
-         below is Cloudflare's always-pass TEST key — replace it with your real
-         widget sitekey (and set the worker's TURNSTILE_SECRET) to activate.
-         See docs/deployment. Verification is enforced by the web worker. -->
-    <div class="cf-turnstile" data-sitekey="1x00000000000000000000AA"></div>
-    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+    <h1>Whiskey inventory</h1>
+    <p>The <strong>web</strong> channel consumes the one whiskey API. The inventory is a
+      shared catalogue — browse it, look a whiskey up, and leave your review (one per
+      whiskey, yours to rewrite). Only admins curate the catalogue itself. The live feed
+      is a global SSE stream of <code>whiskey.*</code> and <code>review.*</code> events —
+      the mobile and agent experiences use these same endpoints.</p>
 
     <div id="notice" class="notice"></div>
 
-    <h2>Your todos <span id="conn" class="muted">(connecting…)</span></h2>
-    <ul id="list"></ul>
+    <section id="browse">
+      <form id="search-form">
+        <input id="q" class="grow" type="text" placeholder="Search name or distillery…" autocomplete="off">
+        <button type="submit">Search</button>
+      </form>
+      <h2>Whiskeys <span id="conn" class="muted">(connecting…)</span></h2>
+      <ul id="list"></ul>
+
+      <div id="admin" hidden>
+        <h2>Add a whiskey <span class="muted">(admin)</span></h2>
+        <form id="admin-form">
+          <input id="w-name" class="grow" type="text" placeholder="Name" maxlength="256" required>
+          <input id="w-distillery" type="text" placeholder="Distillery" maxlength="256" required>
+          <input id="w-type" type="text" placeholder="Type (e.g. single malt)" maxlength="64" required>
+          <input id="w-region" type="text" placeholder="Region (optional)" maxlength="128">
+          <input id="w-abv" type="number" placeholder="ABV %" min="0" max="100" step="0.1">
+          <button type="submit">Add whiskey</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="detail" hidden></section>
+
+    <!-- Cloudflare Turnstile: keeps casual bots from posting reviews through this
+         public UI. The sitekey below is Cloudflare's always-pass TEST key — replace
+         it with your real widget sitekey (and set the worker's TURNSTILE_SECRET) to
+         activate. See docs/deployment. Verification is enforced by the web worker. -->
+    <div class="cf-turnstile" data-sitekey="1x00000000000000000000AA"></div>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
     <script>
-      const form = document.getElementById('add-form');
-      const titleInput = document.getElementById('title');
-      const addBtn = document.getElementById('add');
-      const list = document.getElementById('list');
+      const listEl = document.getElementById('list');
       const conn = document.getElementById('conn');
       const noticeEl = document.getElementById('notice');
+      const browseEl = document.getElementById('browse');
+      const detailEl = document.getElementById('detail');
 
-      let todos = [];
+      let whiskeys = [];
+      let me = { is_admin: false, sub: null };
+      let current = null; // the whiskey open in the detail view
 
       function notice(text) {
         noticeEl.textContent = text || '';
         noticeEl.style.display = text ? 'block' : 'none';
-      }
-
-      function render() {
-        list.replaceChildren(...todos.map((t) => {
-          const li = document.createElement('li');
-          if (t.completed) li.className = 'done';
-          const check = document.createElement('input');
-          check.type = 'checkbox';
-          check.checked = t.completed;
-          check.addEventListener('change', () => toggle(t));
-          const span = document.createElement('span');
-          span.className = 'title';
-          span.textContent = t.title;
-          const del = document.createElement('button');
-          del.textContent = '✕';
-          del.title = 'Delete';
-          del.addEventListener('click', () => remove(t));
-          li.append(check, span, del);
-          return li;
-        }));
-      }
-
-      function upsert(todo) {
-        const i = todos.findIndex((t) => t.id === todo.id);
-        if (i === -1) todos.unshift(todo); else todos[i] = todo;
-        render();
-      }
-
-      function drop(id) {
-        todos = todos.filter((t) => t.id !== id);
-        render();
       }
 
       function rateLimited(r) {
@@ -95,94 +89,228 @@
         return true;
       }
 
-      // All calls go through the same-origin proxy (no CORS); the edge-injected
-      // Access JWT rides the cookie-authenticated request automatically.
-      fetch('/api/todos')
-        .then((r) => r.json())
-        .then((data) => { todos = data; render(); })
-        .catch(() => notice('Could not load todos'));
+      const stars = (n) => n === null ? 'unrated' : '★'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n)) + ` ${n}`;
 
-      // Guard against double-submits: one submit, one todo.
-      let pending = false;
-      form.addEventListener('submit', async (e) => {
+      function renderList() {
+        listEl.replaceChildren(...whiskeys.map((w) => {
+          const li = document.createElement('li');
+          li.className = 'whiskey';
+          const name = document.createElement('span');
+          name.className = 'name';
+          name.innerHTML = `<strong></strong><small></small>`;
+          name.querySelector('strong').textContent = w.name;
+          name.querySelector('small').textContent =
+            `${w.distillery} · ${w.type}${w.region ? ' · ' + w.region : ''}${w.abv !== null ? ' · ' + w.abv + '%' : ''}`;
+          const rating = document.createElement('span');
+          rating.className = 'stars';
+          rating.textContent = `${stars(w.avg_rating)} (${w.review_count})`;
+          li.append(name, rating);
+          li.addEventListener('click', () => openDetail(w.id));
+          return li;
+        }));
+      }
+
+      async function loadList() {
+        const q = document.getElementById('q').value.trim();
+        const url = q ? `/api/whiskeys?q=${encodeURIComponent(q)}` : '/api/whiskeys';
+        try {
+          whiskeys = await (await fetch(url)).json();
+          renderList();
+        } catch { notice('Could not load whiskeys'); }
+      }
+
+      document.getElementById('search-form').addEventListener('submit', (e) => {
         e.preventDefault();
-        const title = titleInput.value.trim();
-        if (pending || !title) return;
+        loadList();
+      });
+
+      // ---- detail view: one whiskey, everyone's reviews, my review form ----
+      async function openDetail(id) {
+        const [w, reviews] = await Promise.all([
+          (await fetch(`/api/whiskeys/${id}`)).json(),
+          (await fetch(`/api/whiskeys/${id}/reviews`)).json(),
+        ]);
+        current = w;
+        const mine = reviews.find((r) => r.user_id === me.sub) || null;
+        detailEl.replaceChildren();
+        detailEl.insertAdjacentHTML('beforeend', `
+          <h2>${''}<button class="back" id="back">← back</button></h2>
+          <p class="muted" id="d-meta"></p>
+          <p id="d-desc"></p>
+          <p class="stars" id="d-rating"></p>
+          <div id="d-admin"></div>
+          <h3>Your review</h3>
+          <form id="review-form" class="row">
+            <select id="r-rating">${[1,2,3,4,5].map((n) => `<option value="${n}">${n} ★</option>`).join('')}</select>
+            <button type="submit">${mine ? 'Update review' : 'Add review'}</button>
+            ${mine ? '<button type="button" class="danger" id="r-delete">delete my review</button>' : ''}
+          </form>
+          <textarea id="r-notes" rows="3" maxlength="2000" placeholder="Tasting notes (optional)"></textarea>
+          <h3>All reviews</h3>
+          <div id="d-reviews"></div>
+        `);
+        detailEl.querySelector('h2').prepend(document.createTextNode(w.name));
+        document.getElementById('d-meta').textContent =
+          `${w.distillery} · ${w.type}${w.region ? ' · ' + w.region : ''}${w.abv !== null ? ' · ' + w.abv + '%' : ''}${w.age_years !== null ? ' · ' + w.age_years + 'y' : ''}`;
+        document.getElementById('d-desc').textContent = w.description || '';
+        document.getElementById('d-rating').textContent = `${stars(w.avg_rating)} · ${w.review_count} review${w.review_count === 1 ? '' : 's'}`;
+        if (mine) {
+          document.getElementById('r-rating').value = String(mine.rating);
+          document.getElementById('r-notes').value = mine.notes || '';
+        }
+        renderReviews(reviews);
+        if (me.is_admin) {
+          const adminRow = document.getElementById('d-admin');
+          const del = document.createElement('button');
+          del.className = 'danger';
+          del.textContent = 'remove from inventory (admin)';
+          del.addEventListener('click', removeWhiskey);
+          adminRow.append(del);
+        }
+        document.getElementById('back').addEventListener('click', closeDetail);
+        document.getElementById('review-form').addEventListener('submit', saveReview);
+        const delBtn = document.getElementById('r-delete');
+        if (delBtn) delBtn.addEventListener('click', deleteReview);
+        browseEl.hidden = true;
+        detailEl.hidden = false;
+      }
+
+      function renderReviews(reviews) {
+        const target = document.getElementById('d-reviews');
+        if (!target) return;
+        if (!reviews.length) { target.innerHTML = '<p class="muted">No reviews yet — be the first.</p>'; return; }
+        target.replaceChildren(...reviews.map((r) => {
+          const div = document.createElement('div');
+          div.className = 'review';
+          const who = document.createElement('div');
+          who.className = 'who';
+          who.textContent = `${r.user_id === me.sub ? 'you' : r.user_id} · ${r.updated_at.slice(0, 10)}`;
+          const body = document.createElement('div');
+          body.innerHTML = `<span class="stars"></span> <span class="notes"></span>`;
+          body.querySelector('.stars').textContent = '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating);
+          body.querySelector('.notes').textContent = r.notes || '';
+          div.append(who, body);
+          return div;
+        }));
+      }
+
+      function closeDetail() {
+        current = null;
+        detailEl.hidden = true;
+        browseEl.hidden = false;
+        loadList();
+      }
+
+      // Guard against double-submits: one submit, one review.
+      let pending = false;
+      async function saveReview(e) {
+        e.preventDefault();
+        if (pending || !current) return;
         pending = true;
-        addBtn.disabled = true;
         try {
           // Turnstile token (empty when the widget hasn't loaded / isn't configured);
           // the worker only enforces it when TURNSTILE_SECRET is set.
           const token = window.turnstile ? window.turnstile.getResponse() : '';
-          const r = await fetch('/api/todos', {
-            method: 'POST',
+          const notes = document.getElementById('r-notes').value.trim();
+          const r = await fetch(`/api/whiskeys/${current.id}/review`, {
+            method: 'PUT',
             headers: {
               'content-type': 'application/json',
               ...(token ? { 'cf-turnstile-response': token } : {}),
             },
-            body: JSON.stringify({ title }),
+            body: JSON.stringify({
+              rating: Number(document.getElementById('r-rating').value),
+              ...(notes ? { notes } : {}),
+            }),
           });
           window.turnstile && window.turnstile.reset(); // tokens are single-use
           if (r.status === 403) { notice('Bot check failed — please retry'); return; }
           if (rateLimited(r)) return;
           if (!r.ok) throw new Error('network');
-          upsert(await r.json());
-          titleInput.value = '';
           notice('');
-        } catch (e) {
-          notice('Error adding todo — please try again');
+          await openDetail(current.id);
+        } catch {
+          notice('Error saving review — please try again');
         } finally {
           pending = false;
-          addBtn.disabled = false;
         }
+      }
+
+      async function deleteReview() {
+        if (!current) return;
+        try {
+          const r = await fetch(`/api/whiskeys/${current.id}/review`, { method: 'DELETE' });
+          if (rateLimited(r)) return;
+          if (r.status === 204 || r.status === 404) await openDetail(current.id);
+        } catch { notice('Error deleting review — please try again'); }
+      }
+
+      async function removeWhiskey() {
+        if (!current) return;
+        try {
+          const r = await fetch(`/api/whiskeys/${current.id}`, { method: 'DELETE' });
+          if (rateLimited(r)) return;
+          if (r.status === 403) { notice('Admins only'); return; }
+          if (r.status === 204 || r.status === 404) closeDetail();
+        } catch { notice('Error removing whiskey — please try again'); }
+      }
+
+      // ---- admin: add to the catalogue (the API enforces 403 regardless) ----
+      document.getElementById('admin-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const abv = document.getElementById('w-abv').value;
+        const region = document.getElementById('w-region').value.trim();
+        try {
+          const r = await fetch('/api/whiskeys', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              name: document.getElementById('w-name').value.trim(),
+              distillery: document.getElementById('w-distillery').value.trim(),
+              type: document.getElementById('w-type').value.trim(),
+              ...(region ? { region } : {}),
+              ...(abv !== '' ? { abv: Number(abv) } : {}),
+            }),
+          });
+          if (r.status === 403) { notice('Admins only'); return; }
+          if (rateLimited(r)) return;
+          if (!r.ok) throw new Error('network');
+          e.target.reset();
+          notice('');
+          loadList();
+        } catch { notice('Error adding whiskey — please try again'); }
       });
 
-      async function toggle(todo) {
-        try {
-          const r = await fetch(`/api/todos/${todo.id}`, {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ completed: !todo.completed }),
-          });
-          if (rateLimited(r)) { render(); return; }
-          if (!r.ok) throw new Error('network');
-          upsert(await r.json());
-        } catch (e) {
-          notice('Error updating todo — please try again');
-          render();
-        }
-      }
-
-      async function remove(todo) {
-        try {
-          const r = await fetch(`/api/todos/${todo.id}`, { method: 'DELETE' });
-          if (rateLimited(r)) return;
-          if (r.status === 204 || r.status === 404) drop(todo.id);
-        } catch (e) {
-          notice('Error deleting todo — please try again');
-        }
-      }
+      // All calls go through the same-origin proxy (no CORS); the edge-injected
+      // Access JWT rides the cookie-authenticated request automatically. /me
+      // tells the UI whether to show the admin controls — the API enforces the
+      // allowlist server-side either way.
+      fetch('/api/me')
+        .then((r) => r.json())
+        .then((data) => {
+          me = data;
+          document.getElementById('admin').hidden = !me.is_admin;
+        })
+        .catch(() => {});
+      loadList();
 
       // The live feed subscribes same-origin; the worker proxies the API's
-      // per-user SSE bridge (forwarding the Access JWT), so the browser never
-      // touches CORS and only ever sees its own events. Frames are {type, data}
-      // snapshots — applying them is an upsert/remove keyed by id, idempotent
-      // against the optimistic local updates above (e.g. from another tab or
-      // the mobile app mutating the same account).
+      // global SSE bridge (forwarding the Access JWT). The catalogue and its
+      // reviews are shared reads, so every client sees the same activity —
+      // frames are {type, data} snapshots; refreshing the affected view is
+      // idempotent against local optimistic updates (or another tab, the
+      // mobile app, an agent…).
       const es = new EventSource('/api/events/stream');
       es.onopen = () => { conn.textContent = '(live)'; };
       es.onerror = () => { conn.textContent = '(reconnecting…)'; };
       es.onmessage = (m) => {
         const { type, data } = JSON.parse(m.data);
-        if (type === 'todo.deleted') { drop(data.todo_id); return; }
-        const existing = todos.find((t) => t.id === data.todo_id);
-        upsert({
-          id: data.todo_id,
-          title: data.title,
-          completed: data.completed,
-          created_at: existing ? existing.created_at : data.timestamp,
-          completed_at: data.completed ? (existing && existing.completed_at) || data.timestamp : null,
-        });
+        if (current && data.whiskey_id === current.id) {
+          if (type === 'whiskey.deleted') { closeDetail(); return; }
+          openDetail(current.id);
+          return;
+        }
+        if (!current) loadList();
       };
     </script>
   </body>

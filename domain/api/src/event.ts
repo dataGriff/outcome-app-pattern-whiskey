@@ -1,6 +1,12 @@
-export const SOURCE = "urn:outcome-app-pattern:todo-service";
+export const SOURCE = "urn:outcome-app-pattern:whiskey-service";
 
-export type TodoEventType = "todo.created" | "todo.updated" | "todo.completed" | "todo.deleted";
+export type WhiskeyEventType =
+  | "whiskey.created"
+  | "whiskey.updated"
+  | "whiskey.deleted"
+  | "review.created"
+  | "review.updated"
+  | "review.deleted";
 
 /** The experiences a mutation can originate from. Callers self-declare via the
  * X-Channel header; anything else records as "api" (direct callers). */
@@ -14,32 +20,37 @@ export interface Origin {
   is_test: boolean;
 }
 
-/** Snapshot of the todo at mutation time. `title` rides the transport for live
- * UI delivery; the data-product consumer strips it before the analytical layer.
- * `channel`/`is_test` record where the mutation happened and whether it was
- * test traffic — the analytical dimensions both data products keep. */
-export interface TodoSnapshot {
-  todo_id: string;
+/** Snapshot at mutation time. `name` and `notes` ride the transport for live
+ * UI delivery; the data-product consumer strips both before the analytical
+ * layer. `review_id`/`rating`/`notes` are null on whiskey.* events; `user_id`
+ * is the acting user either way — the reviewer on review.* events, the admin
+ * on whiskey.* events. `channel`/`is_test` record where the mutation happened
+ * and whether it was test traffic — the analytical dimensions both data
+ * products keep. */
+export interface WhiskeySnapshot {
+  whiskey_id: string;
+  name: string;
+  review_id: string | null;
   user_id: string;
-  title: string;
-  completed: boolean;
+  rating: number | null;
+  notes: string | null;
   timestamp: string;
   channel: Channel;
   is_test: boolean;
 }
 
-export interface TodoEvent {
+export interface WhiskeyEvent {
   id: string;
   source: typeof SOURCE;
   specversion: "1.0";
-  type: TodoEventType;
+  type: WhiskeyEventType;
   time: string;
-  data: TodoSnapshot;
+  data: WhiskeySnapshot;
 }
 
 /** Structured CloudEvent for the outbox / events queue. Kept as a plain object
  * so we depend on nothing fragile to serialise it. */
-export function buildTodoEvent(type: TodoEventType, snapshot: TodoSnapshot): TodoEvent {
+export function buildWhiskeyEvent(type: WhiskeyEventType, snapshot: WhiskeySnapshot): WhiskeyEvent {
   return {
     id: crypto.randomUUID(),
     source: SOURCE,

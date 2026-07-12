@@ -1,0 +1,127 @@
+asyncapi: '3.0.0'
+info:
+  title: Whiskey Service Events
+  version: '1.0.0'
+  description: |
+    Events emitted by the whiskey domain: one snapshot-shaped message with a
+    `type` discriminant covering catalogue mutations (whiskey.created /
+    updated / deleted, admin-only) and review mutations (review.created /
+    updated / deleted, per-user). The snapshot carries the whiskey `name` and
+    review `notes` for live UI delivery only — the data-product consumer
+    strips both before landing the long-retention analytical layer.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  tags:
+    - name: whiskey
+      description: Operations related to the whiskey service
+servers:
+  events:
+    host: workers.cloudflare.com
+    protocol: https
+    description: |
+      The events role. Physical transport is the Cloudflare Queue
+      'whiskey-events', reached via Worker bindings rather than a network
+      endpoint. The outbox relay drains to this queue (whose single consumer
+      writes the data products); live delivery to the experiences is the
+      global SSE bridge at GET /events/stream on the whiskey service — one
+      logical whiskeyEvents channel, two physical hops.
+channels:
+  whiskeyEvents:
+    description: Events emitted when a whiskey is created, updated or deleted, or a review is created, updated or deleted
+    messages:
+      whiskeyEvent:
+        $ref: '#/components/messages/WhiskeyEvent'
+components:
+  messages:
+    WhiskeyEvent:
+      name: WhiskeyEvent
+      title: Whiskey Event
+      summary: Snapshot event emitted after any whiskey or review mutation
+      contentType: application/json
+      payload:
+        type: object
+        required:
+          - id
+          - source
+          - specversion
+          - type
+          - data
+        properties:
+          id:
+            type: string
+            description: Unique event identifier
+          source:
+            type: string
+            const: urn:outcome-app-pattern:whiskey-service
+            description: Event source URN
+          specversion:
+            type: string
+            enum: ["1.0"]
+            description: CloudEvents spec version
+          type:
+            type: string
+            enum:
+              - whiskey.created
+              - whiskey.updated
+              - whiskey.deleted
+              - review.created
+              - review.updated
+              - review.deleted
+            description: Which mutation produced this event
+          time:
+            type: string
+            format: date-time
+            description: Event time
+          data:
+            type: object
+            description: Snapshot at mutation time
+            required:
+              - whiskey_id
+              - name
+              - review_id
+              - user_id
+              - rating
+              - notes
+              - timestamp
+              - channel
+              - is_test
+            properties:
+              whiskey_id:
+                type: string
+                description: The whiskey the event is about
+              name:
+                type: string
+                description: The whiskey name (transport-only — stripped before the analytical layer)
+              review_id:
+                type: ["string", "null"]
+                description: The review's id; null on whiskey.* events
+              user_id:
+                type: string
+                description: >-
+                  The acting user — the Cloudflare Access `sub` claim: the
+                  reviewer on review.* events, the admin on whiskey.* events
+              rating:
+                type: ["integer", "null"]
+                minimum: 1
+                maximum: 5
+                description: The review's rating; null on whiskey.* events
+              notes:
+                type: ["string", "null"]
+                description: >-
+                  The review's tasting notes (transport-only — stripped before
+                  the analytical layer); null on whiskey.* events or when the
+                  reviewer left none
+              timestamp:
+                type: string
+                format: date-time
+                description: Mutation time
+              channel:
+                type: string
+                enum: [web, mobile, agent, api]
+                description: >-
+                  The experience the mutation came from, self-declared via the
+                  X-Channel request header; unrecognised or absent records as "api"
+              is_test:
+                type: boolean
+                description: Whether the caller declared this test traffic (X-Test header)

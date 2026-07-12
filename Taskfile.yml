@@ -3,11 +3,11 @@ tasks:
   up:
     desc: Run the whole stack locally — one wrangler dev per worker, on its own port
     cmds:
-      - npx wrangler d1 migrations apply todo --local -c domain/api/wrangler.jsonc
+      - npx wrangler d1 migrations apply whiskey --local -c domain/api/wrangler.jsonc
       # Four separate dev processes so each channel has its own port (domain 8787,
       # data-products 8788, web 8789, agent 8790). Wrangler's local dev registry
       # wires the cross-process bindings — service bindings AND queue delivery —
-      # so a todo created on the domain flows through to the data-product consumer.
+      # so a review posted on the domain flows through to the data-product consumer.
       # Each needs a distinct --inspector-port or they collide on 9229.
       - |
         trap 'kill 0' EXIT
@@ -24,9 +24,14 @@ tasks:
       - npx expo start
 
   post:api:
-    desc: Create a todo via POST /todos (acts as the dev identity locally)
+    desc: Seed a whiskey (as the dev admin) and review it via the API
     cmds:
-      - 'curl -X POST http://localhost:8787/todos -H "content-type: application/json" -d ''{"title":"try the local stack"}'''
+      - |
+        ID=$(curl -fsS -X POST http://localhost:8787/whiskeys -H "content-type: application/json" \
+          -d '{"name":"Penderyn Legend","distillery":"Penderyn","region":"Wales","type":"single malt","abv":41}' \
+          | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+        curl -fsS -X PUT "http://localhost:8787/whiskeys/$ID/review" -H "content-type: application/json" \
+          -d '{"rating":4,"notes":"honeyed, gentle oak"}'
 
   typecheck:
     desc: Typecheck every worker + the mobile app against the generated contract types
@@ -71,13 +76,23 @@ tasks:
     desc: OpenAPI request-conformance fuzzing (Schemathesis) against wrangler dev
     cmds:
       - python3 -m pip install --quiet schemathesis
-      - npx wrangler d1 migrations apply todo --local -c domain/api/wrangler.jsonc
+      - npx wrangler d1 migrations apply whiskey --local -c domain/api/wrangler.jsonc
       - |
+        # Killing wrangler's npx wrapper orphans its workerd child, which then
+        # squats on 8787 serving stale code — clear the port before and after.
+        clear_port() { lsof -nP -iTCP:8787 -sTCP:LISTEN -t 2>/dev/null | xargs kill 2>/dev/null || true; }
+        clear_port
         npx wrangler dev -c domain/api/wrangler.jsonc --var RATE_LIMIT:off > /tmp/wrangler-conformance.log 2>&1 &
         DEV_PID=$!
-        trap "kill $DEV_PID 2>/dev/null" EXIT
+        trap "kill $DEV_PID 2>/dev/null; sleep 1; clear_port" EXIT
         for i in $(seq 1 60); do curl -sf http://localhost:8787/openapi.json > /dev/null && break; sleep 1; done
-        schemathesis run domain/contracts/api/todo-service.openapi.yaml --url http://localhost:8787 --exclude-path /events/stream
+        # Coverage + fuzzing probe every operation's full validation surface.
+        # The stateful phase is excluded: its linked-scenario write storms trip
+        # internal errors in miniflare's *local* D1 simulator (flaky 500s that
+        # aren't app logic), and its inferred delete→list link false-positives
+        # "use after free" on DELETE /whiskeys/{id}/review vs GET .../reviews.
+        # Linked flows run against real D1 in the CI verify smoke instead.
+        schemathesis run domain/contracts/api/whiskey-service.openapi.yaml --url http://localhost:8787 --exclude-path /events/stream --phases coverage,fuzzing
 
   ci:
     desc: Lint all three contracts + typecheck, unit, integration and conformance tests
@@ -101,7 +116,7 @@ tasks:
   deploy:
     desc: "Apply remote D1 migrations, then deploy all four workers (domain first, so the others' service bindings resolve). Needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID."
     cmds:
-      - npx wrangler d1 migrations apply todo --remote -c domain/api/wrangler.jsonc
+      - npx wrangler d1 migrations apply whiskey --remote -c domain/api/wrangler.jsonc
       - npx wrangler deploy -c domain/api/wrangler.jsonc
       - npx wrangler deploy -c platform/data-products/wrangler.jsonc
       - npx wrangler deploy -c experiences/web/wrangler.jsonc
@@ -110,33 +125,33 @@ tasks:
   bootstrap:cloud:
     desc: One-time creation of the Cloudflare resources (D1, Queue, R2) — paste the D1 id into domain/api/wrangler.jsonc
     cmds:
-      - npx wrangler d1 create todo
-      - npx wrangler queues create todo-events
-      - npx wrangler r2 bucket create todo-data
+      - npx wrangler d1 create whiskey
+      - npx wrangler queues create whiskey-events
+      - npx wrangler r2 bucket create whiskey-data
 
   lint:openapi:
     desc: Validate the OpenAPI contract (source of truth for the HTTP API)
     sources:
-      - domain/contracts/api/todo-service.openapi.yaml
+      - domain/contracts/api/whiskey-service.openapi.yaml
     cmds:
-      - python3 -m pip install 'openapi-spec-validator' && openapi-spec-validator domain/contracts/api/todo-service.openapi.yaml
+      - python3 -m pip install 'openapi-spec-validator' && openapi-spec-validator domain/contracts/api/whiskey-service.openapi.yaml
 
   lint:asyncapi:
     desc: Lint the AsyncAPI contract (requires asyncapi CLI)
     sources:
-      - domain/contracts/api/todo-service.asyncapi.yaml
+      - domain/contracts/api/whiskey-service.asyncapi.yaml
     cmds:
-      - npx -y @asyncapi/cli@latest validate domain/contracts/api/todo-service.asyncapi.yaml
+      - npx -y @asyncapi/cli@latest validate domain/contracts/api/whiskey-service.asyncapi.yaml
 
   lint:datacontract:
     desc: Lint the data-product contracts (requires datacontract CLI)
     sources:
-      - domain/contracts/data/todo-operational.contract.yaml
-      - domain/contracts/data/todo-performance.contract.yaml
+      - domain/contracts/data/whiskey-operational.contract.yaml
+      - domain/contracts/data/whiskey-performance.contract.yaml
     cmds:
       - python3 -m pip install 'datacontract-cli'
-      - datacontract lint domain/contracts/data/todo-operational.contract.yaml
-      - datacontract lint domain/contracts/data/todo-performance.contract.yaml
+      - datacontract lint domain/contracts/data/whiskey-operational.contract.yaml
+      - datacontract lint domain/contracts/data/whiskey-performance.contract.yaml
 
   lint:all:
     desc: Lint the OpenAPI, AsyncAPI and data contracts
@@ -146,14 +161,14 @@ tasks:
     desc: "Real datacontract test against the deployed R2 (post-deploy). Needs DATACONTRACT_S3_* env for a read-only R2 S3 key."
     cmds:
       - python3 -m pip install --quiet 'datacontract-cli[s3]' 'ibis-framework[duckdb]' duckdb
-      - datacontract test domain/contracts/data/todo-operational.contract.yaml
-      - datacontract test domain/contracts/data/todo-performance.contract.yaml
+      - datacontract test domain/contracts/data/whiskey-operational.contract.yaml
+      - datacontract test domain/contracts/data/whiskey-performance.contract.yaml
 
   gen:types:
     desc: Generate server handler types and the mobile client from the committed OpenAPI contract (one spec, two consumers)
     sources:
-      - domain/contracts/api/todo-service.openapi.yaml
+      - domain/contracts/api/whiskey-service.openapi.yaml
     cmds:
       - mkdir -p domain/api/types experiences/mobile/src/api
-      - npx openapi-typescript domain/contracts/api/todo-service.openapi.yaml -o domain/api/types/api.d.ts
-      - npx openapi-typescript domain/contracts/api/todo-service.openapi.yaml -o experiences/mobile/src/api/schema.ts
+      - npx openapi-typescript domain/contracts/api/whiskey-service.openapi.yaml -o domain/api/types/api.d.ts
+      - npx openapi-typescript domain/contracts/api/whiskey-service.openapi.yaml -o experiences/mobile/src/api/schema.ts

@@ -29,11 +29,11 @@ function contractOperations(): Set<string> {
   return ops;
 }
 
-async function create(title: string): Promise<Response> {
-  return SELF.fetch("http://api/todos", {
+async function create(name: string): Promise<Response> {
+  return SELF.fetch("http://api/whiskeys", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ name, distillery: "drift stills", type: "blend" }),
   });
 }
 
@@ -54,23 +54,23 @@ describe("spec drift", () => {
   });
 
   it("honours the contract's limit bounds", async () => {
-    const params = (openapiDoc.paths["/todos"].get as { parameters: LimitParam[] }).parameters;
+    const params = (openapiDoc.paths["/whiskeys"].get as { parameters: LimitParam[] }).parameters;
     const limit = params.find((p) => p.name === "limit");
     expect(limit).toBeDefined();
     const { minimum, maximum } = limit!.schema;
 
-    expect((await SELF.fetch(`http://api/todos?limit=${minimum - 1}`)).status).toBe(422);
-    expect((await SELF.fetch(`http://api/todos?limit=${maximum + 1}`)).status).toBe(422);
-    expect((await SELF.fetch("http://api/todos?limit=nonsense")).status).toBe(422);
-    expect((await SELF.fetch(`http://api/todos?limit=${minimum}`)).status).toBe(200);
-    expect((await SELF.fetch(`http://api/todos?limit=${maximum}`)).status).toBe(200);
+    expect((await SELF.fetch(`http://api/whiskeys?limit=${minimum - 1}`)).status).toBe(422);
+    expect((await SELF.fetch(`http://api/whiskeys?limit=${maximum + 1}`)).status).toBe(422);
+    expect((await SELF.fetch("http://api/whiskeys?limit=nonsense")).status).toBe(422);
+    expect((await SELF.fetch(`http://api/whiskeys?limit=${minimum}`)).status).toBe(200);
+    expect((await SELF.fetch(`http://api/whiskeys?limit=${maximum}`)).status).toBe(200);
   });
 
-  it("honours the contract's title length bounds", async () => {
-    const newTodo = openapiDoc.components.schemas.NewTodo as {
-      properties: { title: { minLength: number; maxLength: number } };
+  it("honours the contract's name length bounds", async () => {
+    const newWhiskey = openapiDoc.components.schemas.NewWhiskey as {
+      properties: { name: { minLength: number; maxLength: number } };
     };
-    const { minLength, maxLength } = newTodo.properties.title;
+    const { minLength, maxLength } = newWhiskey.properties.name;
 
     expect((await create("x".repeat(maxLength + 1))).status).toBe(422);
     expect((await create("x".repeat(minLength - 1))).status).toBe(422);
@@ -78,8 +78,28 @@ describe("spec drift", () => {
     expect((await create("x".repeat(minLength))).status).toBe(201);
   });
 
+  it("honours the contract's rating bounds", async () => {
+    const reviewPut = openapiDoc.components.schemas.ReviewPut as {
+      properties: { rating: { minimum: number; maximum: number } };
+    };
+    const { minimum, maximum } = reviewPut.properties.rating;
+    const whiskey = (await (await create("rate me")).json()) as { id: string };
+
+    async function put(rating: number): Promise<Response> {
+      return SELF.fetch(`http://api/whiskeys/${whiskey.id}/review`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rating }),
+      });
+    }
+    expect((await put(minimum - 1)).status).toBe(422);
+    expect((await put(maximum + 1)).status).toBe(422);
+    expect((await put(minimum)).status).toBe(201);
+    expect((await put(maximum)).status).toBe(200); // the upsert replaced it
+  });
+
   it("405s an unspec'd method on a templated path (contract-driven, not 404)", async () => {
-    const resp = await SELF.fetch(`http://api/todos/${crypto.randomUUID()}`, { method: "PUT" });
+    const resp = await SELF.fetch(`http://api/whiskeys/${crypto.randomUUID()}`, { method: "PUT" });
     expect(resp.status).toBe(405);
     expect(resp.headers.get("allow")).toContain("PATCH");
   });

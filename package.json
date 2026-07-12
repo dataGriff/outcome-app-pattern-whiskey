@@ -1,5 +1,5 @@
 {
-  "name": "outcome-app-pattern-cloudflare",
+  "name": "outcome-app-pattern-whiskey",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -12,5 +12,10 @@
     "wrangler": "4.108.0",
     "typescript": "^5.6.0",
     "openapi-typescript": "^7.13.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "sharp@0.34.5": true,
+    "workerd@1.20260706.1": true
   }
 }

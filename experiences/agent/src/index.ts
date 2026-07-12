@@ -1,4 +1,4 @@
-import { verifyAccessJwt } from "@todo/access-jwt";
+import { verifyAccessJwt } from "@whiskey/access-jwt";
 import { McpAgent } from "agents/mcp";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 // MCP SDK 1.29's tool() types are built against zod v3; `agents` pulls zod v4,
@@ -12,9 +12,10 @@ const DOMAIN = "https://behaviour-service";
 const ACCESS_HEADER = "cf-access-jwt-assertion";
 
 /** Per-session props, captured at the transport boundary and forwarded on
- * every domain call: the caller's Access JWT (so the todos the tools touch are
- * the caller's own) and their X-Test declaration (so test traffic through the
- * agent stays marked in the data products). */
+ * every domain call: the caller's Access JWT (so the reviews the tools write
+ * are the caller's own, and catalogue writes carry the caller's admin
+ * standing) and their X-Test declaration (so test traffic through the agent
+ * stays marked in the data products). */
 interface Props extends Record<string, unknown> {
   accessToken?: string;
   isTest?: boolean;
@@ -40,12 +41,13 @@ type ParametricTool<Args> = (
   cb: (args: Args) => Promise<ToolContent>,
 ) => void;
 
-/** The agent channel: the one todo API exposed as MCP tools, so an LLM client
- * drives the same domain the web and mobile channels do — as the same user.
- * Four tools over the identical endpoints, forwarding the caller's Access JWT
- * on every call. */
-export class TodoAgent extends McpAgent<Env, unknown, Props> {
-  server = new McpServer({ name: "todo-domain", version: "1.0.0" });
+/** The agent channel: the one whiskey API exposed as MCP tools, so an LLM
+ * client drives the same domain the web and mobile channels do — as the same
+ * user. Seven tools over the identical endpoints, forwarding the caller's
+ * Access JWT on every call. add_whiskey is admin-gated by the API itself —
+ * the tool just surfaces the 403 honestly. */
+export class WhiskeyAgent extends McpAgent<Env, unknown, Props> {
+  server = new McpServer({ name: "whiskey-domain", version: "1.0.0" });
 
   async init() {
     const api = this.env.DOMAIN_API;
@@ -65,68 +67,120 @@ export class TodoAgent extends McpAgent<Env, unknown, Props> {
       if (r.status !== 429) return null;
       const retry = r.headers.get("Retry-After") ?? "60";
       return {
-        content: [{ type: "text", text: `Rate limited: too many todo writes. Retry after ${retry} seconds.` }],
+        content: [{ type: "text", text: `Rate limited: too many whiskey writes. Retry after ${retry} seconds.` }],
         isError: true,
       };
     };
 
-    (this.server.tool as unknown as ParametricTool<{ title: string }>)(
-      "add_todo",
-      "Add a todo for the calling user (POST /todos).",
-      { title: z.string().min(1).max(256) },
-      async ({ title }) => {
-        const r = await api.fetch(`${DOMAIN}/todos`, {
-          method: "POST",
-          headers: headers(),
-          body: JSON.stringify({ title }),
-        });
-        return rateLimited(r) ?? { content: [{ type: "text", text: await r.text() }] };
+    (this.server.tool as unknown as ParametricTool<{ q?: string; region?: string; type?: string; limit?: number }>)(
+      "search_whiskeys",
+      "Browse or search the shared whiskey inventory (GET /whiskeys). q substring-matches name and distillery; region/type filter exactly. Each result carries avg_rating and review_count.",
+      {
+        q: z.string().optional(),
+        region: z.string().optional(),
+        type: z.string().optional(),
+        limit: z.number().optional(),
       },
-    );
-
-    (this.server.tool as unknown as ParametricTool<{ completed?: boolean; limit?: number }>)(
-      "list_todos",
-      "List the calling user's todos, most recent first (GET /todos). Optionally filter by completion state and cap the count.",
-      { completed: z.boolean().optional(), limit: z.number().optional() },
-      async ({ completed, limit }) => {
+      async ({ q, region, type, limit }) => {
         const params = new URLSearchParams();
-        if (completed !== undefined) params.set("completed", String(completed));
+        if (q !== undefined) params.set("q", q);
+        if (region !== undefined) params.set("region", region);
+        if (type !== undefined) params.set("type", type);
         if (limit !== undefined) params.set("limit", String(limit));
         const qs = params.size > 0 ? `?${params}` : "";
-        const r = await api.fetch(`${DOMAIN}/todos${qs}`, { headers: headers() });
+        const r = await api.fetch(`${DOMAIN}/whiskeys${qs}`, { headers: headers() });
         return { content: [{ type: "text", text: await r.text() }] };
       },
     );
 
     (this.server.tool as unknown as ParametricTool<{ id: string }>)(
-      "complete_todo",
-      "Mark one of the calling user's todos as completed (PATCH /todos/{id}).",
+      "get_whiskey",
+      "Look one whiskey up by id, with its average rating and review count (GET /whiskeys/{id}).",
       { id: z.string() },
       async ({ id }) => {
-        const r = await api.fetch(`${DOMAIN}/todos/${id}`, {
-          method: "PATCH",
+        const r = await api.fetch(`${DOMAIN}/whiskeys/${id}`, { headers: headers() });
+        return { content: [{ type: "text", text: await r.text() }] };
+      },
+    );
+
+    (this.server.tool as unknown as ParametricTool<{ id: string }>)(
+      "list_reviews",
+      "Every user's reviews of a whiskey, newest first (GET /whiskeys/{id}/reviews). Reviews are shared reads — this is the discovery surface.",
+      { id: z.string() },
+      async ({ id }) => {
+        const r = await api.fetch(`${DOMAIN}/whiskeys/${id}/reviews`, { headers: headers() });
+        return { content: [{ type: "text", text: await r.text() }] };
+      },
+    );
+
+    (this.server.tool as unknown as ParametricTool<{ id: string; rating: number; notes?: string }>)(
+      "review_whiskey",
+      "Create or replace the calling user's review of a whiskey (PUT /whiskeys/{id}/review). One review per user per whiskey — reviewing again replaces it.",
+      { id: z.string(), rating: z.number().int().min(1).max(5), notes: z.string().max(2000).optional() },
+      async ({ id, rating, notes }) => {
+        const r = await api.fetch(`${DOMAIN}/whiskeys/${id}/review`, {
+          method: "PUT",
           headers: headers(),
-          body: JSON.stringify({ completed: true }),
+          body: JSON.stringify({ rating, ...(notes !== undefined ? { notes } : {}) }),
         });
         return rateLimited(r) ?? { content: [{ type: "text", text: await r.text() }] };
       },
     );
 
     (this.server.tool as unknown as ParametricTool<{ id: string }>)(
-      "delete_todo",
-      "Delete one of the calling user's todos (DELETE /todos/{id}).",
+      "delete_my_review",
+      "Delete the calling user's review of a whiskey (DELETE /whiskeys/{id}/review).",
       { id: z.string() },
       async ({ id }) => {
-        const r = await api.fetch(`${DOMAIN}/todos/${id}`, {
+        const r = await api.fetch(`${DOMAIN}/whiskeys/${id}/review`, {
           method: "DELETE",
           headers: headers(),
         });
         const limited = rateLimited(r);
         if (limited) return limited;
         if (r.status === 204) {
-          return { content: [{ type: "text", text: JSON.stringify({ deleted: true, id }) }] };
+          return { content: [{ type: "text", text: JSON.stringify({ deleted: true, whiskey_id: id }) }] };
         }
         return { content: [{ type: "text", text: await r.text() }] };
+      },
+    );
+
+    this.server.tool(
+      "my_reviews",
+      "The calling user's reviews — their tasting log, newest first (GET /reviews).",
+      async () => {
+        const r = await api.fetch(`${DOMAIN}/reviews`, { headers: headers() });
+        return { content: [{ type: "text", text: await r.text() }] };
+      },
+    );
+
+    (this.server.tool as unknown as ParametricTool<{
+      name: string;
+      distillery: string;
+      type: string;
+      region?: string;
+      abv?: number;
+      age_years?: number;
+      description?: string;
+    }>)(
+      "add_whiskey",
+      "Add a whiskey to the shared inventory (POST /whiskeys). Admin only — the API rejects non-admin callers with a 403.",
+      {
+        name: z.string().min(1).max(256),
+        distillery: z.string().min(1).max(256),
+        type: z.string().min(1).max(64),
+        region: z.string().max(128).optional(),
+        abv: z.number().min(0).max(100).optional(),
+        age_years: z.number().int().min(1).max(100).optional(),
+        description: z.string().max(2000).optional(),
+      },
+      async (fields) => {
+        const r = await api.fetch(`${DOMAIN}/whiskeys`, {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify(fields),
+        });
+        return rateLimited(r) ?? { content: [{ type: "text", text: await r.text() }], ...(r.status === 403 ? { isError: true } : {}) };
       },
     );
   }
@@ -160,11 +214,11 @@ export default {
     }
 
     if (url.pathname === "/sse" || url.pathname === "/sse/message") {
-      return TodoAgent.serveSSE("/sse").fetch(request, env, ctx);
+      return WhiskeyAgent.serveSSE("/sse").fetch(request, env, ctx);
     }
     if (url.pathname === "/mcp") {
-      return TodoAgent.serve("/mcp").fetch(request, env, ctx);
+      return WhiskeyAgent.serve("/mcp").fetch(request, env, ctx);
     }
-    return new Response("todo-agent — MCP on /mcp (streamable-http) and /sse", { status: 404 });
+    return new Response("whiskey-agent — MCP on /mcp (streamable-http) and /sse", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;

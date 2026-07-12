@@ -1,7 +1,7 @@
-/** Incremental summariser: roll the todo-operational events up into the
- * todo-performance curated data product, one day at a time.
+/** Incremental summariser: roll the whiskey-operational events up into the
+ * whiskey-performance curated data product, one day at a time.
  *
- * The raw todo-operational log is the durable system of record — immutable,
+ * The raw whiskey-operational log is the durable system of record — immutable,
  * date-partitioned (dt=YYYY-MM-DD), kept forever. Rather than re-scan the whole
  * archive every run (the source repo's summarise_daily.py full recompute), this
  * reads only the *open window* (today + a grace day) and seals each closed day
@@ -12,15 +12,17 @@ import { parquetWriteBuffer } from "hyparquet-writer";
 import { OPERATIONAL_PREFIX, partitionPrefix } from "./consumer";
 import type { Env } from "./env";
 
-export const PERFORMANCE_PREFIX = "todo-performance/";
+export const PERFORMANCE_PREFIX = "whiskey-performance/";
 export const WATERMARK_KEY = "_state/summariser.json";
 const COMPACTED_NAME = "part-0000.jsonl";
 const DEFAULT_OPEN_DAYS = 2;
 
 interface OperationalRow {
   event_type: string;
-  todo_id: string;
+  whiskey_id: string;
+  review_id: string | null;
   user_id: string;
+  rating: number | null;
   timestamp: string;
   channel: string;
   is_test: boolean;
@@ -32,6 +34,7 @@ export interface PerformanceRow {
   channel: string;
   is_test: boolean;
   count: number;
+  avg_rating: number | null;
 }
 
 /** The silver key for a day's curated Parquet (partitioned dt=YYYY-MM-DD). */
@@ -89,28 +92,45 @@ export async function readDay(env: Env, day: string): Promise<OperationalRow[]> 
 
 function aggregateDay(day: string, rows: OperationalRow[]): PerformanceRow[] {
   // One count per (event_type, channel, is_test) — the dimensions consumers
-  // slice by: real usage per channel, test volume kept separate.
-  const counts = new Map<string, PerformanceRow>();
+  // slice by: real usage per channel, test volume kept separate. Review
+  // events additionally carry a rating; the group's mean tracks sentiment
+  // (null for whiskey.* groups, which have no rating dimension).
+  const groups = new Map<string, { row: PerformanceRow; ratingSum: number; ratingCount: number }>();
   for (const row of rows) {
     const key = `${row.event_type} ${row.channel} ${row.is_test}`;
-    const entry = counts.get(key);
-    if (entry) entry.count += 1;
-    else {
-      counts.set(key, {
-        date: day,
-        event_type: row.event_type,
-        channel: row.channel,
-        is_test: row.is_test,
-        count: 1,
-      });
+    let entry = groups.get(key);
+    if (!entry) {
+      entry = {
+        row: {
+          date: day,
+          event_type: row.event_type,
+          channel: row.channel,
+          is_test: row.is_test,
+          count: 0,
+          avg_rating: null,
+        },
+        ratingSum: 0,
+        ratingCount: 0,
+      };
+      groups.set(key, entry);
+    }
+    entry.row.count += 1;
+    if (typeof row.rating === "number") {
+      entry.ratingSum += row.rating;
+      entry.ratingCount += 1;
     }
   }
-  return [...counts.values()].sort(
-    (a, b) =>
-      a.event_type.localeCompare(b.event_type) ||
-      a.channel.localeCompare(b.channel) ||
-      Number(a.is_test) - Number(b.is_test),
-  );
+  return [...groups.values()]
+    .map(({ row, ratingSum, ratingCount }) => ({
+      ...row,
+      avg_rating: ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 100) / 100 : null,
+    }))
+    .sort(
+      (a, b) =>
+        a.event_type.localeCompare(b.event_type) ||
+        a.channel.localeCompare(b.channel) ||
+        Number(a.is_test) - Number(b.is_test),
+    );
 }
 
 async function writeDayParquet(env: Env, day: string, agg: PerformanceRow[]): Promise<void> {
@@ -122,6 +142,8 @@ async function writeDayParquet(env: Env, day: string, agg: PerformanceRow[]): Pr
       { name: "channel", data: agg.map((r) => r.channel), type: "STRING" },
       { name: "is_test", data: agg.map((r) => r.is_test), type: "BOOLEAN" },
       { name: "count", data: agg.map((r) => r.count), type: "INT32" },
+      // Nullable by default — whiskey.* rows carry no rating.
+      { name: "avg_rating", data: agg.map((r) => r.avg_rating), type: "DOUBLE" },
     ],
   });
   await env.OBJECT_STORAGE.put(performanceKey(day), buffer);
